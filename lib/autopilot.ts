@@ -42,8 +42,15 @@ async function activeChannels(): Promise<Channel[]> {
   return ((data ?? []) as Channel[]).filter((c) => (c.settings as Record<string, unknown>)?.autopilot !== false);
 }
 
+// Google yoğunluğu / zaman aşımı / kota gibi geçici hatalar konunun hata hakkını yemez
+const TRANSIENT = /zaman aşımı|aborted|high demand|overloaded|unavailable|kota|quota|429|503|504|rate limit/i;
+
 async function bumpError(topicId: string, msg: string) {
   const { data } = await db().from("topics").select("auto_errors").eq("id", topicId).single();
+  if (TRANSIENT.test(msg)) {
+    await db().from("topics").update({ notes: `⏳ Geçici hata, sonraki turda tekrar denenecek: ${msg}`.slice(0, 1000) }).eq("id", topicId);
+    return;
+  }
   const n = (data?.auto_errors ?? 0) + 1;
   await db().from("topics").update({
     auto_errors: n,

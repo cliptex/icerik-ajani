@@ -13,6 +13,7 @@ import { searchConfigured, webSearch } from "./websearch";
  */
 const API = "https://generativelanguage.googleapis.com/v1beta/models";
 const MAX_SEARCHES = Number(process.env.WEB_SEARCH_MAX_USES || 8);
+const REQUEST_TIMEOUT_MS = Number(process.env.GEMINI_REQUEST_TIMEOUT_MS || 75_000);
 
 export interface LlmCall {
   system: string;
@@ -97,7 +98,8 @@ async function generate(
         ...(tools ? { tools } : {}),
         generationConfig: { maxOutputTokens: Math.max(maxTokens, 8192), temperature: 0.7, ...thinking },
       }),
-      signal: AbortSignal.timeout(Math.max(10_000, deadline - Date.now())),
+      // Tek istek için üst sınır: yoğunlukta Gemini cevap vermeden bekletiyor → erken kes, yedek modele geç
+      signal: AbortSignal.timeout(Math.max(10_000, Math.min(REQUEST_TIMEOUT_MS, deadline - Date.now()))),
     }).catch((e: Error) => ({ status: 504, json: async () => ({ error: { message: `zaman aşımı/bağlantı: ${e.message}` } }) }) as unknown as Response);
     const json = (await res.json().catch(() => ({}))) as Omit<GeminiResponse, "httpStatus">;
     const out = { ...json, httpStatus: res.status };
@@ -214,7 +216,7 @@ export async function geminiGenerate(c: LlmCall): Promise<LlmResult> {
     const status = (e as { status?: number }).status;
     // Kota (429), aşırı yük (503) ya da model artık yok (400/404) → yedek modeli dene
     const timeLeft = c.deadline! - Date.now();
-    if (fallback && fallback !== primary && status && [400, 404, 429, 503, 504].includes(status) && timeLeft > 60_000) {
+    if (fallback && fallback !== primary && status && [400, 404, 429, 503, 504].includes(status) && timeLeft > 40_000) {
       try {
         return await runWithModel(fallback, c);
       } catch (e2) {
