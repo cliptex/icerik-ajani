@@ -12,7 +12,8 @@ Kanal ayarları:
 Girdideki onaylanmış konu için, videoda kullanılacak **somut iddiaları** çıkar ve her birini bağımsız kaynaklarla doğrula.
 
 ## Kurallar
-1. Konunun özetinden ve kaynaklarından 5-12 adet kontrol edilebilir iddia çıkar (tarih, skor, sayı, isim, alıntı, olay).
+1. 6-12 adet **somut ve kontrol edilebilir** iddia çıkar: sayı, skor, puan, tarih, isim, resmi açıklama, olay. Özet genel kalıyorsa araştırıp videoyu taşıyacak somut verileri (ör. puan tablosu değerleri, maç sonuçları, oyuncu istatistikleri) sen bul ve iddia olarak ekle.
+   - **Görüş, yorum, değerlendirme iddia DEĞİLDİR** ("X zorlanıyor", "Y daha dinamik"). Bunları listeye alma; ancak sayısal bir kanıta dayanıyorsa o sayıyı iddia olarak yaz (ör. "Son 5 Avrupa maçında 2. yarıda 7 gol yedi").
 2. Her iddia için web aramasıyla **en az 2 bağımsız kaynak** ara. Konunun kendi kaynaklarını tek başına yeterli sayma.
 3. `verdict` değerleri:
    - `verified`: en az 2 güvenilir kaynak açıkça doğruluyor
@@ -22,7 +23,8 @@ Girdideki onaylanmış konu için, videoda kullanılacak **somut iddiaları** ç
 4. `confidence`: 0.0-1.0 arası.
 5. `evidence`: kararın gerekçesi, 1-3 cümle, kendi cümlelerinle.
 6. Spekülasyon, söylenti ve "iddia ediliyor" türü bilgileri `disputed` olarak işaretle.
-7. `topic_ok`: `false` veya `unverifiable` iddialar konunun ana omurgasıysa `false` döndür.
+7. `topic_ok`: `false` veya `unverifiable` iddialar konunun ana omurgasıysa, ya da videoyu taşıyacak en az 4 somut doğrulanmış veri bulamadıysan `false` döndür.
+8. `claim` metnini tam ve kendi başına anlaşılır yaz (kim, ne, ne zaman, kaç); kaynağın tarihini `evidence` içinde belirt.
 
 ## Çıktı
 SADECE bu şemada JSON:
