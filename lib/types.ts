@@ -99,7 +99,7 @@ export interface Short {
   duration_sec: number | null;
   status: string;
   audio_path: string | null;
-  audio_source: "recorded" | "tts" | null;
+  audio_source: "recorded" | "tts" | "clone" | null;
   seo: Seo | Record<string, never>;
   broll_queries: string[];
 }
@@ -109,13 +109,13 @@ export interface VoiceTake {
   script_id: string;
   section_index: number;
   audio_path: string;
-  source: "recorded" | "tts";
+  source: "recorded" | "tts" | "clone";
   duration_sec: number | null;
 }
 
 export interface RenderJob {
   id: string;
-  kind: "long" | "short";
+  kind: "long" | "short" | "voice";
   script_id: string | null;
   short_id: string | null;
   status: "queued" | "rendering" | "done" | "failed";

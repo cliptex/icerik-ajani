@@ -82,7 +82,8 @@ let thinkingUnsupported = false;
 async function generate(
   model: string, system: string, contents: Content[], tools: unknown[] | undefined, maxTokens: number, deadline: number
 ) {
-  const waits = [5000, 15000, 30000]; // 429/503 "yoğunluk" için artan bekleme
+  // 429/503 "yoğunluk" için artan bekleme; yedek sağlayıcı (Groq) varsa uzun bekleme yerine hemen ona geç
+  const waits = process.env.GROQ_API_KEY ? [3000] : [5000, 15000, 30000];
   for (let attempt = 0; ; attempt++) {
     // Gemini 3 varsayılan olarak uzun düşünür → senaryo 2-3 dk sürüyordu. Düşük seviye yeterli ve çok daha hızlı.
     const thinking =

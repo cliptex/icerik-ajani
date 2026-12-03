@@ -5,6 +5,8 @@ import {
   stepEditor, stepRisk, stepScript, stepSeoLong, stepSeoShort, stepShorts, stepVerify, stepVisuals,
 } from "./steps";
 import type { Channel, FullScript } from "./types";
+import { enqueueVoice, getVoiceProfile } from "./voice";
+import { kickWorker } from "./worker";
 
 /**
  * Otomatik pilot: her çağrıda hattı TEK adım ilerletir (Vercel 300 sn sınırı yüzünden).
@@ -90,6 +92,12 @@ export async function advanceOnce(): Promise<StepResult> {
     return data ?? [];
   };
 
+  /* 0) Ses profili sonradan eklendiyse: sesi bekleyen hazır paketleri seslendirmeye geri al */
+  if (await getVoiceProfile()) {
+    await db().from("topics").update({ status: "scripted" })
+      .eq("status", "ready").like("notes", "%Ses profili olmadığı için%");
+  }
+
   /* 1) Senaryosu yazılmış konuyu paket haline getir */
   for (const t of await topicsIn("scripted")) {
     const s = await latestScript(t.id);
@@ -132,10 +140,10 @@ export async function advanceOnce(): Promise<StepResult> {
       }).eq("id", t.id);
       return { idle: false, action: "Riskli konu elendi", topic_id: t.id, channel: ch };
     }
-    await db().from("topics").update({
-      status: "ready", notes: `✅ Hazır — risk: ${risk.risk_level}. ${risk.summary ?? ""}`.slice(0, 1000),
-    }).eq("id", t.id);
-    return { idle: false, action: "Video paketi hazır", detail: t.title, topic_id: t.id, channel: ch };
+    // Risk tamam → (ses profili varsa) senin sesinle seslendir → videoları render et → hazır
+    const media = await advanceMedia(t, s, ch, risk);
+    if (media === "wait") continue;      // worker'da iş sürüyor, diğer konulara geç
+    return media;
   }
 
   /* 2) Doğrulanmış konunun senaryosu */
@@ -207,6 +215,78 @@ async function setSetting(c: Channel, patch: Record<string, unknown>) {
   const settings = { ...(data?.settings ?? {}), ...patch };
   await db().from("channels").update({ settings }).eq("id", c.id);
   c.settings = settings;
+}
+
+/* ───────────── medya: seslendirme + render ───────────── */
+
+async function advanceMedia(
+  t: { id: string; title: string },
+  s: FullScript,
+  ch: string,
+  risk: { risk_level?: string; summary?: string }
+): Promise<StepResult | "wait"> {
+  const setReady = async (note: string) => {
+    await db().from("topics").update({ status: "ready", notes: note.slice(0, 1000) }).eq("id", t.id);
+  };
+
+  const profile = await getVoiceProfile();
+  if (!profile) {
+    await setReady(`✅ Metinler hazır (risk: ${risk.risk_level}). 🎙 Ses profili olmadığı için seslendirme ve video seni bekliyor.`);
+    return { idle: false, action: "Paket hazır (ses kaydı bekleniyor)", detail: t.title, topic_id: t.id, channel: ch };
+  }
+
+  // 1) Ses: tüm bölümler + shorts seslendirildi mi?
+  const parts = [...(s.hook ? [-1] : []), ...s.sections.map((_, i) => i)];
+  const [{ data: takes }, { data: shorts }] = await Promise.all([
+    db().from("voice_takes").select("section_index").eq("script_id", s.id),
+    db().from("shorts").select("id, audio_path").eq("script_id", s.id),
+  ]);
+  const have = new Set((takes ?? []).map((x) => x.section_index));
+  const audioMissing = parts.some((i) => !have.has(i)) || (shorts ?? []).some((x) => !x.audio_path);
+
+  const jobsFor = async (filter: { kind: string; script_id?: string; short_id?: string }) => {
+    let q = db().from("render_jobs").select("id, status, attempts, error").eq("kind", filter.kind);
+    if (filter.script_id) q = q.eq("script_id", filter.script_id);
+    if (filter.short_id) q = q.eq("short_id", filter.short_id);
+    const { data } = await q.order("created_at", { ascending: false }).limit(1);
+    return data?.[0] ?? null;
+  };
+
+  if (audioMissing) {
+    const vj = await jobsFor({ kind: "voice", script_id: s.id });
+    if (vj && (vj.status === "queued" || vj.status === "rendering")) return "wait";
+    if (vj?.status === "failed") {
+      await setReady(`⚠ Otomatik seslendirme başarısız (${(vj.error ?? "").slice(0, 200)}). Metinler hazır, sesi panelden kaydedebilirsin.`);
+      return { idle: false, action: "Seslendirme başarısız → elle kayda bırakıldı", topic_id: t.id, channel: ch };
+    }
+    await announce(`[${ch}] Seslendirme kuyruğa ekleniyor`);
+    await enqueueVoice(s.id);
+    return { idle: false, action: "Senin sesinle seslendirme kuyruğa eklendi", detail: t.title, topic_id: t.id, channel: ch };
+  }
+
+  // 2) Video: uzun video + her short
+  const targets = [
+    { kind: "long", script_id: s.id } as { kind: string; script_id?: string; short_id?: string },
+    ...(shorts ?? []).map((x) => ({ kind: "short", short_id: x.id })),
+  ];
+  const states = await Promise.all(targets.map(jobsFor));
+  const toQueue = targets.filter((_, i) => !states[i]);
+  if (toQueue.length) {
+    await announce(`[${ch}] Video render kuyruğa ekleniyor`);
+    const { error } = await db().from("render_jobs").insert(toQueue);
+    if (error) throw new Error(error.message);
+    await kickWorker();
+    return { idle: false, action: "Video render kuyruğa eklendi", detail: `${toQueue.length} video`, topic_id: t.id, channel: ch };
+  }
+  if (states.some((x) => x && (x.status === "queued" || x.status === "rendering"))) return "wait";
+
+  const failed = states.filter((x) => x?.status === "failed").length;
+  await setReady(
+    failed
+      ? `⚠ ${failed} video render edilemedi; diğerleri hazır. Risk: ${risk.risk_level}.`
+      : `✅ Video hazır — senin sesinle seslendirildi. Risk: ${risk.risk_level}. ${risk.summary ?? ""}`
+  );
+  return { idle: false, action: failed ? "Videolar kısmen hazır" : "🎬 Video hazır", detail: t.title, topic_id: t.id, channel: ch };
 }
 
 /* ───────────── kilit: aynı anda tek adım (panel + cron çakışmasın) ───────────── */

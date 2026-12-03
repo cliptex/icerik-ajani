@@ -18,7 +18,7 @@ const sb = process.env.SUPABASE_URL
 const BUCKET = "media";
 const PEXELS = process.env.PEXELS_API_KEY;
 const MAX_MB = Number(process.env.MAX_UPLOAD_MB || 48);
-const TIME_BUDGET_MS = 45 * 60 * 1000;
+const TIME_BUDGET_MS = Number(process.env.TIME_BUDGET_MIN || 150) * 60 * 1000;
 const FONT = "DejaVu Sans";
 const started = Date.now();
 
@@ -301,10 +301,115 @@ async function renderShort(job, dir) {
   return renderVideo(segments, { vertical: true, dir, thumbText: short.seo?.thumbnail_text });
 }
 
+/* ───────────── seslendirme (kendi sesinden klon, Chatterbox) ───────────── */
+
+const HERE = path.dirname(new URL(import.meta.url).pathname);
+const PY = process.env.PYTHON || "python3";
+
+/** Ses profilindeki örneklerden temiz bir referans dosyası hazırlar (sessizlik kırpılmış, ~20 sn). */
+async function buildReference(dir) {
+  const { data } = await sb.from("app_settings").select("value").eq("key", "voice_profile").maybeSingle();
+  const paths = data?.value?.ref_paths || [];
+  if (!paths.length) throw new Error("Ses profili yok — Ayarlar → Ses profili bölümünden kayıt yapın");
+  const inputs = [];
+  for (const [i, p] of paths.entries()) inputs.push(await download(p, path.join(dir, `ref-in-${i}${path.extname(p) || ".webm"}`)));
+  const ref = path.join(dir, "ref.wav");
+  const args = [];
+  inputs.forEach((f) => args.push("-i", f));
+  await ffmpeg([...args,
+    "-filter_complex", `${inputs.map((_, i) => `[${i}:a]`).join("")}concat=n=${inputs.length}:v=0:a=1,` +
+      "silenceremove=start_periods=1:start_threshold=-45dB:stop_periods=-1:stop_duration=0.6:stop_threshold=-45dB," +
+      "highpass=f=70,loudnorm=I=-18:TP=-2,atrim=0:20",
+    "-ac", "1", "-ar", "24000", ref]);
+  return ref;
+}
+
+function cleanForSpeech(t) {
+  return String(t || "")
+    .replace(/[\[\]{}<>*_#|~^]/g, " ")
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+async function runTts(ref, items, dir) {
+  const jobsFile = path.join(dir, "tts-jobs.json");
+  const outDir = path.join(dir, "tts-out");
+  await writeFile(jobsFile, JSON.stringify(items));
+  await new Promise((resolve, reject) => {
+    const p = spawn(PY, [path.join(HERE, "tts.py"), "--ref", ref, "--jobs", jobsFile, "--out", outDir, "--lang", "tr"],
+      { stdio: ["ignore", "inherit", "pipe"] });
+    let err = "";
+    p.stderr.on("data", (d) => { err += d; process.stderr.write(d); });
+    p.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`tts.py ${code}: ${err.slice(-800)}`))));
+  });
+  return outDir;
+}
+
+async function toMp3(wav, mp3) {
+  await ffmpeg(["-i", wav, "-af", "loudnorm=I=-16:TP=-1.5", "-ac", "1", "-ar", "44100", "-b:a", "128k", mp3]);
+  return mp3;
+}
+
+/** voice işi: script_id → eksik tüm bölümler + o senaryonun shorts'ları; ikisi de yoksa test örneği. */
+async function processVoice(job, dir) {
+  const ref = await buildReference(dir);
+  const items = [];
+  let script = null, shorts = [];
+
+  if (job.script_id) {
+    ({ data: script } = await sb.from("scripts").select("*").eq("id", job.script_id).single());
+    const { data: takes } = await sb.from("voice_takes").select("section_index").eq("script_id", script.id);
+    const have = new Set((takes || []).map((t) => t.section_index));
+    if (script.hook && !have.has(-1)) items.push({ id: "sec_-1", text: cleanForSpeech(script.hook) });
+    script.sections.forEach((s, i) => { if (!have.has(i)) items.push({ id: `sec_${i}`, text: cleanForSpeech(s.text) }); });
+    ({ data: shorts } = await sb.from("shorts").select("id, text, audio_path").eq("script_id", script.id));
+    for (const sh of shorts || []) if (!sh.audio_path) items.push({ id: `short_${sh.id}`, text: cleanForSpeech(sh.text) });
+  } else if (job.short_id) {
+    const { data: sh } = await sb.from("shorts").select("id, text").eq("id", job.short_id).single();
+    items.push({ id: `short_${sh.id}`, text: cleanForSpeech(sh.text) });
+  } else {
+    items.push({ id: "test", text: "Merhaba, bu benim sesimle üretilmiş bir deneme kaydı. Bugün sizlere çok ilginç bir konuyu anlatacağım, hazırsanız başlayalım." });
+  }
+
+  if (!items.length) { log("seslendirilecek bir şey yok"); return { total: 0 }; }
+  log(`${items.length} parça seslendirilecek`);
+  const outDir = await runTts(ref, items, dir);
+
+  let total = 0;
+  for (const it of items) {
+    const mp3 = await toMp3(path.join(outDir, `${it.id}.wav`), path.join(dir, `${it.id}.mp3`));
+    const dur = await duration(mp3);
+    total += dur;
+    if (it.id === "test") {
+      const p = await upload(`voice-samples/test-${Date.now()}.mp3`, mp3, "audio/mpeg");
+      const { data } = await sb.from("app_settings").select("value").eq("key", "voice_profile").single();
+      await sb.from("app_settings").update({ value: { ...data.value, test_path: p, tested_at: new Date().toISOString() } }).eq("key", "voice_profile");
+    } else if (it.id.startsWith("sec_")) {
+      const idx = Number(it.id.slice(4));
+      const p = await upload(`takes/${script.id}/${idx}-clone-${Date.now()}.mp3`, mp3, "audio/mpeg");
+      await sb.from("voice_takes").upsert(
+        { script_id: script.id, section_index: idx, audio_path: p, source: "clone", duration_sec: Math.round(dur * 100) / 100 },
+        { onConflict: "script_id,section_index" });
+    } else {
+      const shortId = it.id.slice(6);
+      const p = await upload(`shorts/${shortId}/voice-clone-${Date.now()}.mp3`, mp3, "audio/mpeg");
+      await sb.from("shorts").update({ audio_path: p, audio_source: "clone", duration_sec: Math.round(dur) }).eq("id", shortId);
+    }
+  }
+  return { total };
+}
+
 async function processJob(job) {
   const dir = await mkdtemp(path.join(tmpdir(), "render-"));
   log(`iş ${job.id} (${job.kind}) başladı, deneme ${job.attempts}`);
   try {
+    if (job.kind === "voice") {
+      const { total } = await processVoice(job, dir);
+      await sb.from("render_jobs").update({ status: "done", duration_sec: Math.round(total * 100) / 100, error: null }).eq("id", job.id);
+      log(`seslendirme ${job.id} tamam (${total.toFixed(0)} sn ses)`);
+      return;
+    }
     const { final, thumb, total } = job.kind === "long" ? await renderLong(job, dir) : await renderShort(job, dir);
     const base = `renders/${job.id}`;
     await upload(`${base}/video.mp4`, final, "video/mp4");
@@ -348,15 +453,10 @@ async function publishItem(item) {
     const { data: job } = await sb.from("render_jobs").select("*").eq("id", item.render_job_id).single();
     const { data: channel } = await sb.from("channels").select("settings").eq("id", item.channel_id).single();
 
-    // Klon (TTS) ses kullanıldıysa YouTube'a "sentetik içerik" beyanı
-    let synthetic = false;
-    if (job.script_id && !job.short_id) {
-      const { data: t } = await sb.from("voice_takes").select("source").eq("script_id", job.script_id);
-      synthetic = (t || []).some((x) => x.source === "tts");
-    } else if (job.short_id) {
-      const { data: s } = await sb.from("shorts").select("audio_source").eq("id", job.short_id).single();
-      synthetic = s?.audio_source === "tts";
-    }
+    // YouTube politikası: kişinin KENDİ sesini klonlayıp seslendirme yapması beyan gerektirmez
+    // (support.google.com/youtube/answer/14328491). Ses profili kanal sahibinin kendi kaydı olduğundan false.
+    // Kanal ayarında synthetic_disclosure=true ise yine de beyan edilir.
+    const synthetic = channel?.settings?.synthetic_disclosure === true;
 
     const token = await accessToken(acc.refresh_token);
     const video = await download(job.video_path, path.join(dir, "v.mp4"));
@@ -420,6 +520,12 @@ async function publishItem(item) {
 /* ───────────── ana döngü ───────────── */
 
 async function main() {
+  // Panelde "worker son çalışma" göstermek için
+  await sb.from("app_settings").upsert({
+    key: "worker_heartbeat",
+    value: { at: new Date().toISOString(), pexels: Boolean(PEXELS), youtube: process.env.YOUTUBE_UPLOAD_ENABLED === "true" },
+  });
+
   // takılı kalmış işleri geri al (90 dk'dan eski 'rendering')
   await sb.from("render_jobs").update({ status: "queued" })
     .eq("status", "rendering").lt("updated_at", new Date(Date.now() - 90 * 60e3).toISOString());

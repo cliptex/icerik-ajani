@@ -9,7 +9,8 @@ Doğrula                       →  verify ajanı → claims → verified
 Senaryo yaz                   →  script ajanı → scripts → scripted
 ── Çalışma alanı (/scripts/[id]) ──
 1 Görsel plan                 →  visuals ajanı (Pexels arama terimleri, ekran yazıları)
-2 Ses kaydı                   →  tarayıcıdan bölüm bölüm SENİN SESİN (eksikler için ops. ElevenLabs klon)
+2 Ses                         →  Ses profilinden SENİN SESİNLE otomatik seslendirme (Chatterbox, worker'da)
+                                 ya da tarayıcıdan bölüm bölüm kendi kaydın
 3 SEO                         →  seo ajanı (başlıklar, açıklama, etiketler, bölümler, kapak yazısı)
 4 Shorts                      →  shorts ajanı → kayıt → dikey video
 5 Risk                        →  risk ajanı (reklam uygunluğu, iftira, telif, doğruluk) — "high" yayını engeller
@@ -30,7 +31,17 @@ Senaryo yaz                   →  script ajanı → scripts → scripted
 ## Ortam değişkenleri
 Tam liste ve açıklamalar: `.env.example`.
 
+## Yapay zekâ sağlayıcıları
+Zincir: `LLM_PROVIDER` (varsa) → Anthropic → Gemini (3.5-flash → 3.1-flash-lite) → Groq (gpt-oss-120b).
+Biri yoğun/hatalıysa ya da bozuk JSON dönerse sıradaki denenir. Web araması Tavily ile (fonksiyon çağrısı).
+
+## Ses klonu
+Ayarlar → Ses profili: 3 kısa metin okunur → `app_settings.voice_profile`. Worker `voice` işinde
+`worker/tts.py` (Chatterbox Multilingual, MIT lisans, Türkçe) ile eksik bölümleri ve shorts'ları seslendirir.
+Kendi sesini klonlayıp seslendirme YouTube'da beyan gerektirmez; kanal ayarında `synthetic_disclosure=true` ile yine de beyan edilebilir.
+
 ## Bilinen sınırlar
+- **GitHub Actions dakikaları:** özel (private) repoda ayda 2.000 dk ücretsiz. Seslendirme CPU'da çalıştığı için video başına 20–60 dk sürebilir; repo herkese açık (public) yapılırsa dakika sınırı kalkar (repoda gizli anahtar yok).
 - **Supabase Free dosya limiti 50 MB.** Worker bitrate'i buna göre ayarlar (`MAX_UPLOAD_MB=48`); uzun videolar 720p'ye düşebilir. Pro'ya geçince `MAX_UPLOAD_MB` değişkenini yükseltin.
 - **YouTube API denetimi:** Denetlenmemiş Google projelerinden yüklenen videolar kalıcı olarak "özel" kilitlenir. Denetim onaylanana kadar `YOUTUBE_UPLOAD_ENABLED=false` kalsın; panel videoyu indirip başlık/açıklama/etiketleri kopyalamanı sağlar.
 - **Kota:** Günlük 10.000 birim, video yükleme 1.600 birim → günde ~6 yükleme.

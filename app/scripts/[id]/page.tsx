@@ -29,7 +29,7 @@ interface Workspace {
   jobs: RenderJob[];
   queue: QueueItem[];
   youtube: { youtube_title: string } | null;
-  capabilities: { tts: boolean; youtube_oauth: boolean; youtube_upload: boolean };
+  capabilities: { tts: boolean; youtube_oauth: boolean; youtube_upload: boolean; voice_profile: boolean };
 }
 
 const JOB_TR = { queued: "kuyrukta", rendering: "hazırlanıyor", done: "hazır", failed: "hata" } as const;
@@ -89,6 +89,9 @@ export default function ScriptWorkspace({ params }: { params: { id: string } }) 
   const seo = script.seo as Partial<Seo>;
   const risk = script.risk as Partial<Risk>;
   const longJobs = jobs.filter((j) => j.kind === "long");
+  const voiceJob = jobs.find((j) => j.kind === "voice");
+  const voicePending = voiceJob && (voiceJob.status === "queued" || voiceJob.status === "rendering");
+  const SRC_TR: Record<string, string> = { recorded: "senin kaydın", clone: "senin sesin (klon)", tts: "ElevenLabs" };
 
   return (
     <main>
@@ -116,17 +119,35 @@ export default function ScriptWorkspace({ params }: { params: { id: string } }) 
         <h2>
           2 · Ses kaydı <span className="badge">{recorded}/{parts.length}</span>
           <span className="actions">
-            {capabilities.tts && recorded < parts.length && (
+            {capabilities.voice_profile && (recorded < parts.length || shorts.some((x) => !x.audio_path)) && (
               <button
-                disabled={busy.tts}
-                onClick={run("tts", () => post(`/api/scripts/${script.id}/tts`), "Eksik bölümler klon sesle okundu")}
-                title="Kaydetmediğin bölümleri ElevenLabs klon sesinle okur"
+                className="primary"
+                disabled={busy.voice || !!voicePending}
+                onClick={run("voice", () => post(`/api/scripts/${script.id}/voice`), "Seslendirme kuyruğa eklendi")}
+                title="Kaydetmediğin bölümleri ve shorts'ları senin ses profilinle seslendirir"
               >
-                {busy.tts ? "Okunuyor…" : "Eksikleri klon sesle oku"}
+                {voicePending ? "Seslendiriliyor…" : "🎙 Eksikleri sesimle seslendir"}
+              </button>
+            )}
+            {capabilities.tts && recorded < parts.length && (
+              <button disabled={busy.tts} onClick={run("tts", () => post(`/api/scripts/${script.id}/tts`), "ElevenLabs ile okundu")}>
+                {busy.tts ? "Okunuyor…" : "ElevenLabs ile oku"}
               </button>
             )}
           </span>
         </h2>
+        {!capabilities.voice_profile && (
+          <div className="step-status">
+            💡 <Link href="/settings#ses">Ayarlar → Ses profili</Link>'nden bir kez sesini kaydedersen bu bölümler otomatik olarak senin sesinle seslendirilir.
+          </div>
+        )}
+        {voiceJob && (
+          <div className="step-status">
+            {voicePending && <>⏳ Senin sesinle seslendiriliyor (worker). Bu sayfa kendiliğinden yenilenir.</>}
+            {voiceJob.status === "failed" && <span style={{ color: "var(--bad)" }}>⚠ Seslendirme başarısız: {voiceJob.error?.slice(0, 300)}</span>}
+            {voiceJob.status === "done" && <>✓ Son seslendirme tamamlandı.</>}
+          </div>
+        )}
         <div className="small muted" style={{ marginBottom: 8 }}>
           Metni okuyup bölüm bölüm kaydet. Sessiz bir ortam ve kulaklık mikrofonu yeterli. Baştaki/sondaki sessizlik otomatik kırpılır.
         </div>
@@ -139,8 +160,8 @@ export default function ScriptWorkspace({ params }: { params: { id: string } }) 
                 <strong>{p.heading}</strong>
                 <span>
                   {t ? (
-                    <span className={`badge ${t.source === "tts" ? "disputed" : "verified"}`}>
-                      {t.source === "tts" ? "klon ses" : "senin sesin"}
+                    <span className={`badge ${t.source === "recorded" ? "verified" : "approved"}`}>
+                      {SRC_TR[t.source] ?? t.source}
                       {t.duration_sec ? ` · ${Math.round(Number(t.duration_sec))} sn` : ""}
                     </span>
                   ) : (
@@ -198,7 +219,7 @@ export default function ScriptWorkspace({ params }: { params: { id: string } }) 
           4 · Shorts <span className="badge">{shorts.length}</span>
           <span className="actions">
             <button disabled={busy.shorts} onClick={run("shorts", () => post("/api/agents/shorts", { script_id: script.id, count: 3 }), "Shorts üretildi")}>
-              {busy.shorts ? "Üretiliyor…" : "3 short üret"}
+              {busy.shorts ? "Üretiliyor…" : shorts.length ? "3 short daha üret" : "3 short üret"}
             </button>
           </span>
         </h2>
@@ -209,7 +230,7 @@ export default function ScriptWorkspace({ params }: { params: { id: string } }) 
             return (
               <div key={s.id} className="card" style={{ background: "var(--bg)", marginBottom: 0 }}>
                 <div className="title">{s.title}</div>
-                <div className="small muted">~{s.duration_sec} sn {s.audio_source && `· ${s.audio_source === "tts" ? "klon ses" : "senin sesin"}`}</div>
+                <div className="small muted">~{s.duration_sec} sn {s.audio_source && `· ${SRC_TR[s.audio_source] ?? s.audio_source}`}</div>
                 <div className="prompter" style={{ fontSize: 16, marginTop: 6 }}>{s.text}</div>
                 <Recorder
                   compact
@@ -222,7 +243,7 @@ export default function ScriptWorkspace({ params }: { params: { id: string } }) 
                 />
                 <div className="actions" style={{ marginTop: 8 }}>
                   {capabilities.tts && !s.audio_path && (
-                    <button disabled={busy[`tts-${s.id}`]} onClick={run(`tts-${s.id}`, () => post(`/api/shorts/${s.id}/tts`), "Klon sesle okundu")}>Klon sesle oku</button>
+                    <button disabled={busy[`tts-${s.id}`]} onClick={run(`tts-${s.id}`, () => post(`/api/shorts/${s.id}/tts`), "ElevenLabs ile okundu")}>ElevenLabs</button>
                   )}
                   <button disabled={busy[`seo-${s.id}`]} onClick={run(`seo-${s.id}`, () => post("/api/agents/seo", { short_id: s.id }), "Short SEO hazır")}>
                     {sseo.titles?.length ? "SEO ✓" : "SEO"}

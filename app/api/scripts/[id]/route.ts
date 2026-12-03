@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/supabase";
 import { fail } from "@/lib/http";
+import { getVoiceProfile } from "@/lib/voice";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +41,7 @@ export async function GET(_req: Request, { params }: { params: { id: string } })
       tts: Boolean(process.env.ELEVENLABS_API_KEY),
       youtube_oauth: Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET),
       youtube_upload: process.env.YOUTUBE_UPLOAD_ENABLED === "true",
+      voice_profile: Boolean(await getVoiceProfile()),
     },
   });
 }

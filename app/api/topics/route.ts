@@ -1,25 +1,24 @@
 import { NextResponse } from "next/server";
 import { db } from "@/lib/supabase";
-import { handle, HttpError } from "@/lib/http";
+import { handle } from "@/lib/http";
 
 export const dynamic = "force-dynamic";
 
-// GET /api/topics?channel_id=...&status=pending
+// GET /api/topics?channel_id=<id|all>&status=<durum|all>
+// Yanıtta her durum için sayılar da döner (sekme rozetleri için)
 export const GET = handle(async (req) => {
   const url = new URL(req.url);
-  const channelId = url.searchParams.get("channel_id");
-  const status = url.searchParams.get("status");
-  if (!channelId) throw new HttpError("channel_id gerekli");
+  const channelId = url.searchParams.get("channel_id") || "all";
+  const status = url.searchParams.get("status") || "all";
 
-  let q = db()
-    .from("topics")
-    .select("*")
-    .eq("channel_id", channelId)
-    .order("created_at", { ascending: false })
-    .limit(200);
-  if (status && status !== "all") q = q.eq("status", status);
+  let q = db().from("topics").select("*").order("updated_at", { ascending: false }).limit(200);
+  let cq = db().from("topics").select("status");
+  if (channelId !== "all") { q = q.eq("channel_id", channelId); cq = cq.eq("channel_id", channelId); }
+  if (status !== "all") q = q.eq("status", status);
 
-  const { data, error } = await q;
+  const [{ data, error }, { data: all }] = await Promise.all([q, cq.limit(2000)]);
   if (error) throw new Error(error.message);
-  return NextResponse.json({ ok: true, topics: data });
+  const counts: Record<string, number> = {};
+  for (const r of all ?? []) counts[r.status] = (counts[r.status] ?? 0) + 1;
+  return NextResponse.json({ ok: true, topics: data, counts });
 });

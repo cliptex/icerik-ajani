@@ -6,12 +6,26 @@ import { z } from "zod";
 import type { Channel } from "./types";
 import { db } from "./supabase";
 import { geminiGenerate } from "./gemini";
+import { groqConfigured, groqGenerate } from "./openai-compat";
 
 export type AgentName = "research" | "verify" | "script" | "shorts" | "seo" | "risk" | "visuals" | "editor";
 
 // Sağlayıcı: LLM_PROVIDER=gemini|anthropic. Boşsa hangi anahtar varsa o (önce Anthropic).
 let _anthropic: Anthropic | null = null;
 const anthropic = () => (_anthropic ??= new Anthropic());
+type Provider = "anthropic" | "gemini" | "groq";
+
+/** Sağlayıcı zinciri: LLM_PROVIDER birinci sırada, anahtarı olan diğerleri yedek. */
+export function providerChain(): Provider[] {
+  const have: Provider[] = [];
+  if (process.env.ANTHROPIC_API_KEY) have.push("anthropic");
+  if (process.env.GEMINI_API_KEY) have.push("gemini");
+  if (groqConfigured()) have.push("groq");
+  if (!have.length) throw new Error("Hiç yapay zekâ anahtarı yok (GEMINI_API_KEY / GROQ_API_KEY / ANTHROPIC_API_KEY)");
+  const first = process.env.LLM_PROVIDER as Provider | undefined;
+  return first && have.includes(first) ? [first, ...have.filter((p) => p !== first)] : have;
+}
+
 export function llmProvider(): "anthropic" | "gemini" {
   const p = process.env.LLM_PROVIDER;
   if (p === "gemini" || p === "anthropic") return p;
@@ -153,31 +167,38 @@ async function runAgentInner<S extends z.ZodTypeAny>(opts: RunAgentOptions<S>): 
     JSON.stringify(input, null, 2) +
     "\n```\nSadece istenen şemaya uyan JSON döndür.";
 
-  let text: string;
-  let searched: { title: string; url: string }[];
-  let usage: Record<string, unknown>;
+  const deadline = Date.now() + 250_000; // Vercel 300 sn sınırının altında kal
+  const errors: string[] = [];
 
-  if (llmProvider() === "gemini") {
-    const r = await geminiGenerate({ system, user: userText, maxTokens, webSearch });
-    ({ text, searched, usage } = r);
-  } else {
-    const r = await runAnthropic(system, userText, maxTokens, webSearch, agent);
-    ({ text, searched, usage } = r);
+  for (const provider of providerChain()) {
+    const left = deadline - Date.now();
+    if (errors.length && left < 50_000) break; // yedeğe geçecek vakit yok
+    try {
+      const call = { system, user: userText, maxTokens, webSearch, deadline };
+      const r =
+        provider === "gemini" ? await geminiGenerate(call)
+        : provider === "groq" ? await groqGenerate(call)
+        : await runAnthropic(system, userText, maxTokens, webSearch, agent);
+
+      let parsed: unknown;
+      try {
+        parsed = extractJson(r.text);
+      } catch (e) {
+        throw new Error(`JSON parse hatası — ${(e as Error).message}: ${r.text.slice(0, 300)}`);
+      }
+      const result = schema.safeParse(parsed);
+      if (!result.success) throw new Error(`şema doğrulama hatası — ${result.error.message.slice(0, 400)}`);
+
+      return {
+        data: result.data,
+        searched: r.searched,
+        usage: { ...(r.usage as AgentResult<unknown>["usage"]), ...(errors.length ? { fallback_from: errors.length } : {}) },
+      };
+    } catch (e) {
+      errors.push(`[${provider}] ${(e as Error).message.slice(0, 500)}`);
+    }
   }
-
-  let parsed: unknown;
-  try {
-    parsed = extractJson(text);
-  } catch (e) {
-    throw new Error(`${agent}: JSON parse hatası — ${(e as Error).message}\n---\n${text.slice(0, 1500)}`);
-  }
-
-  const result = schema.safeParse(parsed);
-  if (!result.success) {
-    throw new Error(`${agent}: şema doğrulama hatası — ${result.error.message}`);
-  }
-
-  return { data: result.data, searched, usage: usage as AgentResult<unknown>["usage"] };
+  throw new Error(`${agent}: tüm sağlayıcılar başarısız\n${errors.join("\n")}`);
 }
 
 async function runAnthropic(system: string, userText: string, maxTokens: number, webSearch: boolean, agent: string) {
