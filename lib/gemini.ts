@@ -19,6 +19,8 @@ export interface LlmCall {
   user: string;
   maxTokens: number;
   webSearch: boolean;
+  /** Bu çağrının bitmesi gereken zaman (ms epoch). Vercel 300 sn sınırına takılmamak için. */
+  deadline?: number;
 }
 
 export interface LlmResult {
@@ -74,9 +76,18 @@ const SEARCH_TOOL = {
   ],
 };
 
-async function generate(model: string, system: string, contents: Content[], tools: unknown[] | undefined, maxTokens: number) {
-  // 429/503'te bir kez bekleyip tekrar dene
-  for (let attempt = 0; attempt < 2; attempt++) {
+let thinkingUnsupported = false;
+
+async function generate(
+  model: string, system: string, contents: Content[], tools: unknown[] | undefined, maxTokens: number, deadline: number
+) {
+  const waits = [5000, 15000, 30000]; // 429/503 "yoğunluk" için artan bekleme
+  for (let attempt = 0; ; attempt++) {
+    // Gemini 3 varsayılan olarak uzun düşünür → senaryo 2-3 dk sürüyordu. Düşük seviye yeterli ve çok daha hızlı.
+    const thinking =
+      model.startsWith("gemini-3") && !thinkingUnsupported
+        ? { thinkingConfig: { thinkingLevel: process.env.GEMINI_THINKING || "low" } }
+        : {};
     const res = await fetch(`${API}/${model}:generateContent`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY! },
@@ -84,18 +95,24 @@ async function generate(model: string, system: string, contents: Content[], tool
         systemInstruction: { parts: [{ text: system }] },
         contents,
         ...(tools ? { tools } : {}),
-        generationConfig: { maxOutputTokens: Math.max(maxTokens, 8192), temperature: 0.7 },
+        generationConfig: { maxOutputTokens: Math.max(maxTokens, 8192), temperature: 0.7, ...thinking },
       }),
-    });
+      signal: AbortSignal.timeout(Math.max(10_000, deadline - Date.now())),
+    }).catch((e: Error) => ({ status: 504, json: async () => ({ error: { message: `zaman aşımı/bağlantı: ${e.message}` } }) }) as unknown as Response);
     const json = (await res.json().catch(() => ({}))) as Omit<GeminiResponse, "httpStatus">;
     const out = { ...json, httpStatus: res.status };
-    if ((res.status === 429 || res.status === 503) && attempt === 0) {
-      await sleep(8000);
+
+    if (res.status === 400 && /thinking/i.test(json.error?.message ?? "") && !thinkingUnsupported) {
+      thinkingUnsupported = true; // bu model thinkingLevel desteklemiyor → parametresiz tekrar
+      continue;
+    }
+    const wait = waits[attempt];
+    if ((res.status === 429 || res.status === 503) && wait && Date.now() + wait + 30_000 < deadline) {
+      await sleep(wait);
       continue;
     }
     return out;
   }
-  throw new Error("unreachable");
 }
 
 function errText(r: GeminiResponse, model: string) {
@@ -117,8 +134,16 @@ async function runWithModel(model: string, c: LlmCall): Promise<LlmResult> {
 
   for (let turn = 0; turn <= MAX_SEARCHES + 1; turn++) {
     // Arama hakkı bittiyse aracı kaldırıp son cevabı iste
-    const allowTools = mode !== "tavily" || usage.web_searches < MAX_SEARCHES;
-    const r = await generate(model, c.system, contents, allowTools ? tools : undefined, c.maxTokens);
+    const deadline = c.deadline ?? Date.now() + 240_000;
+    const timeLow = deadline - Date.now() < 90_000; // son cevap için ~90 sn bırak
+    const allowTools = !timeLow && (mode !== "tavily" || usage.web_searches < MAX_SEARCHES);
+    if (timeLow && turn > 0 && mode === "tavily") {
+      const lastTurn = contents[contents.length - 1];
+      if (lastTurn.role === "user" && !lastTurn.parts.some((p) => p.text?.startsWith("Arama süresi doldu"))) {
+        lastTurn.parts.push({ text: "Arama süresi doldu. Elindeki bilgiyle şimdi istenen JSON'u yaz." });
+      }
+    }
+    const r = await generate(model, c.system, contents, allowTools ? tools : undefined, c.maxTokens, deadline);
     if (r.httpStatus !== 200) {
       const e = new Error(errText(r, model)) as Error & { status?: number };
       e.status = r.httpStatus;
@@ -179,6 +204,7 @@ async function runWithModel(model: string, c: LlmCall): Promise<LlmResult> {
 
 export async function geminiGenerate(c: LlmCall): Promise<LlmResult> {
   if (!process.env.GEMINI_API_KEY) throw new Error("GEMINI_API_KEY tanımlı değil");
+  c = { ...c, deadline: c.deadline ?? Date.now() + 240_000 };
   const primary = process.env.GEMINI_MODEL || "gemini-3.5-flash";
   const fallback = process.env.GEMINI_FALLBACK_MODEL || "gemini-3.1-flash-lite";
 
@@ -187,7 +213,8 @@ export async function geminiGenerate(c: LlmCall): Promise<LlmResult> {
   } catch (e) {
     const status = (e as { status?: number }).status;
     // Kota (429), aşırı yük (503) ya da model artık yok (400/404) → yedek modeli dene
-    if (fallback && fallback !== primary && status && [400, 404, 429, 503].includes(status)) {
+    const timeLeft = c.deadline! - Date.now();
+    if (fallback && fallback !== primary && status && [400, 404, 429, 503, 504].includes(status) && timeLeft > 60_000) {
       try {
         return await runWithModel(fallback, c);
       } catch (e2) {

@@ -55,7 +55,9 @@ function channelBlock(c: Channel): string {
     `Uzun video hedef süresi: ${c.target_length_min} dk`,
     c.banned_topics.length && `Yasak konular: ${c.banned_topics.join(", ")}`,
     c.preferred_sources.length && `Öncelikli kaynaklar: ${c.preferred_sources.join(", ")}`,
-    Object.keys(c.settings || {}).length && `Ek ayarlar: ${JSON.stringify(c.settings)}`,
+    // settings'teki iç alanlar (last_research_at, voice_id, kota vb.) prompta girmez; sadece kanal talimatı
+    typeof (c.settings as Record<string, unknown>)?.guidance === "string" &&
+      `Kanal talimatı (mutlaka uy): ${(c.settings as Record<string, unknown>).guidance}`,
   ]
     .filter(Boolean)
     .join("\n");

@@ -25,6 +25,9 @@ export interface StepResult {
 }
 
 const MAX_AUTO_ERRORS = 3;
+
+// Çalışan adımın adını panele yazmak için (autopilot_state.running)
+let announce: (label: string) => Promise<void> = async () => {};
 const MAX_SCRIPT_VERSIONS = 3; // risk yüksekse en fazla 2 kez yeniden yaz
 const RESEARCH_RETRY_MS = 60 * 60 * 1000;
 
@@ -56,6 +59,7 @@ async function latestScript(topicId: string): Promise<FullScript | null> {
 
 /** Konu bazlı adımı yürütür; hata olursa sayaç artırır. */
 async function onTopic(topicId: string, channel: string, action: string, fn: () => Promise<string | void>): Promise<StepResult> {
+  await announce(`[${channel}] ${action}`);
   try {
     const detail = (await fn()) || undefined;
     return { idle: false, action, detail, topic_id: topicId, channel };
@@ -160,6 +164,7 @@ export async function advanceOnce(): Promise<StepResult> {
     const { count: pendingCount } = await db().from("topics").select("id", { count: "exact", head: true })
       .eq("channel_id", c.id).eq("status", "pending");
     if (pendingCount) {
+      await announce(`[${c.name}] Editör konuları değerlendiriyor`);
       try {
         const r = await stepEditor(c.id, left);
         // Hepsi reddedildiyse aynı gün yeniden araştırma yapılabilsin
@@ -177,6 +182,7 @@ export async function advanceOnce(): Promise<StepResult> {
     if (researchedToday || Date.now() - lastTry < RESEARCH_RETRY_MS) continue;
 
     await setSetting(c, { last_research_try: new Date().toISOString() });
+    await announce(`[${c.name}] Yeni konular araştırılıyor`);
     try {
       const r = await researchTopics(c.id, Number(settings.daily_topics ?? 4));
       await setSetting(c, { last_research_at: new Date().toISOString() });
@@ -196,12 +202,47 @@ async function setSetting(c: Channel, patch: Record<string, unknown>) {
   c.settings = settings;
 }
 
+/* ───────────── kilit: aynı anda tek adım (panel + cron çakışmasın) ───────────── */
+
+const LOCK_TTL_SEC = 310; // Vercel maxDuration 300 + pay
+
+export async function tryLock(): Promise<boolean> {
+  const { data, error } = await db().rpc("autopilot_lock", { ttl_seconds: LOCK_TTL_SEC });
+  if (error) throw new Error(`kilit: ${error.message}`);
+  return data === true;
+}
+
+/** Kilit alınmış olmalı. Tek adımı çalıştırır, sonucu günlüğe yazar ve kilidi bırakır. */
+export async function runStepHoldingLock(): Promise<StepResult> {
+  announce = async (label) => {
+    await db().from("autopilot_state").update({ running: label, updated_at: new Date().toISOString() }).eq("id", 1);
+  };
+  let result: StepResult;
+  try {
+    result = await advanceOnce();
+  } catch (e) {
+    result = { idle: false, action: "Otomatik pilot", error: (e as Error).message.slice(0, 500) };
+  }
+  await db().rpc("autopilot_unlock", { entry: { ...result, at: new Date().toISOString() } });
+  return result;
+}
+
+export async function getState() {
+  const { data } = await db().from("autopilot_state").select("*").eq("id", 1).single();
+  const running = !!data?.locked_until && new Date(data.locked_until) > new Date();
+  return { running, current: running ? data?.running ?? "Başlıyor…" : null, log: (data?.log ?? []) as (StepResult & { at: string })[] };
+}
+
 /** Süre bütçesi içinde art arda adım çalıştırır (cron için). */
 export async function advanceFor(budgetMs: number) {
   const started = Date.now();
   const log: StepResult[] = [];
   while (Date.now() - started < budgetMs) {
-    const r = await advanceOnce();
+    if (!(await tryLock())) {
+      log.push({ idle: true, action: "Başka bir adım çalışıyor, sonraki turda devam" });
+      break;
+    }
+    const r = await runStepHoldingLock();
     log.push(r);
     if (r.idle) break;
   }

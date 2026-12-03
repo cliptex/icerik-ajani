@@ -33,7 +33,7 @@ export default function Panel() {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [channelId, setChannelId] = useState("");
   const [tab, setTab] = useState<TopicStatus | "all">("ready");
-  const [auto, setAuto] = useState<{ running: boolean; log: string[] }>({ running: false, log: [] });
+  const [auto, setAuto] = useState<{ running: boolean; current: string | null; log: string[] }>({ running: false, current: null, log: [] });
   const [topics, setTopics] = useState<Topic[]>([]);
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
@@ -77,23 +77,45 @@ export default function Panel() {
       await load();
     });
 
-  // Otomatik pilot: iş kalmayana kadar adım adım ilerlet (her adım ayrı istek → 300 sn sınırına takılmaz)
+  // Otomatik pilot: adım arka planda çalışır; panel sadece durumu sorar (bağlantı kopsa da iş sürer)
+  type LogEntry = { idle: boolean; action: string; detail?: string; channel?: string; error?: string; at?: string };
+  const fmt = (r: LogEntry) =>
+    `${r.at ? new Date(r.at).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }) + " " : ""}` +
+    `${r.error ? "⚠" : r.idle ? "■" : "✓"} ${r.channel ? `[${r.channel}] ` : ""}${r.action}` +
+    `${r.detail ? ` — ${r.detail}` : ""}${r.error ? ` — ${r.error}` : ""}`;
+
+  const pollStatus = useCallback(async () => {
+    const st = await api<{ running: boolean; current: string | null; log: LogEntry[] }>("/api/autopilot/status");
+    setAuto((a) => ({ ...a, current: st.current, log: st.log.slice(-15).map(fmt) }));
+    return st;
+  }, []);
+
+  useEffect(() => { pollStatus().catch(() => {}); }, [pollStatus]);
+
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   const runAuto = async () => {
-    setAuto({ running: true, log: ["Başladı…"] });
-    const add = (line: string) => setAuto((a) => ({ ...a, log: [...a.log, line].slice(-40) }));
+    setAuto((a) => ({ ...a, running: true }));
     try {
-      for (let i = 0; i < 40; i++) {
-        const r = await api<{ idle: boolean; action: string; detail?: string; channel?: string; error?: string }>(
-          "/api/autopilot/step", { method: "POST" }
-        );
-        add(`${r.error ? "⚠" : r.idle ? "■" : "✓"} ${r.channel ? `[${r.channel}] ` : ""}${r.action}${r.detail ? ` — ${r.detail}` : ""}${r.error ? ` — ${r.error}` : ""}`);
+      for (let i = 0; i < 30; i++) {
+        const st = await pollStatus();
+        if (!st.running) {
+          const last = st.log.at(-1);
+          if (i > 0 && last?.idle) break; // iş kalmadı
+          await api("/api/autopilot/step", { method: "POST" });
+        }
+        // adım bitene kadar 4 sn'de bir durum sor
+        for (let k = 0; k < 90; k++) {
+          await sleep(4000);
+          const s2 = await pollStatus().catch(() => null);
+          if (s2 && !s2.running) break;
+        }
         await load();
-        if (r.idle) break;
       }
     } catch (e) {
-      add(`⚠ ${(e as Error).message}`);
+      notify((e as Error).message, true);
     } finally {
       setAuto((a) => ({ ...a, running: false }));
+      await load().catch(() => {});
     }
   };
 
@@ -140,7 +162,8 @@ export default function Panel() {
             {auto.running ? "Çalışıyor…" : "Şimdi çalıştır"}
           </button>
         </div>
-        {auto.log.length > 0 && <pre className="script small" style={{ marginTop: 8, maxHeight: 220 }}>{auto.log.join("\n")}</pre>}
+        {auto.current && <div className="small" style={{ marginTop: 8, color: "var(--warn)" }}>⏳ Şu an: {auto.current}</div>}
+        {auto.log.length > 0 && <pre className="script small" style={{ marginTop: 8, maxHeight: 220 }}>{[...auto.log].reverse().join("\n")}</pre>}
       </div>
 
       <details style={{ marginBottom: 12 }}>
