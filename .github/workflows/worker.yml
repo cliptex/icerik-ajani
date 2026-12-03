@@ -28,6 +28,10 @@ jobs:
       - name: İş var mı?
         id: check
         run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_SERVICE_ROLE_KEY" ]; then
+            echo "::warning::SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY secret'ları eksik — worker atlandı"
+            echo "work=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           H="apikey: $SUPABASE_SERVICE_ROLE_KEY"
           r=$(curl -sf "$SUPABASE_URL/rest/v1/render_jobs?status=eq.queued&select=id&limit=1" -H "$H" || echo "err")
           p="[]"
