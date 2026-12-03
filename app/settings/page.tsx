@@ -13,6 +13,7 @@ interface Status {
 const ENV_TR: Record<string, string> = {
   llm: "Yapay zekâ anahtarı (Anthropic veya Gemini)",
   llm_provider: "Ücretsiz Gemini kullanılıyor",
+  web_search: "Web araması (Gemini için Tavily anahtarı)",
   supabase: "Supabase (veritabanı)",
   elevenlabs: "ElevenLabs (klon ses) — opsiyonel",
   google_oauth: "Google OAuth (YouTube bağlantısı)",

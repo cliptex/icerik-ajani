@@ -12,6 +12,7 @@ export async function GET() {
     env: {
       llm: env("ANTHROPIC_API_KEY") || env("GEMINI_API_KEY"),
       llm_provider: process.env.LLM_PROVIDER === "gemini" || (!env("ANTHROPIC_API_KEY") && env("GEMINI_API_KEY")),
+      web_search: env("ANTHROPIC_API_KEY") && process.env.LLM_PROVIDER !== "gemini" ? true : env("TAVILY_API_KEY"),
       supabase: env("SUPABASE_URL") && env("SUPABASE_SERVICE_ROLE_KEY"),
       elevenlabs: env("ELEVENLABS_API_KEY"),
       google_oauth: env("GOOGLE_CLIENT_ID") && env("GOOGLE_CLIENT_SECRET"),
