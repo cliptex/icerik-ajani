@@ -19,7 +19,7 @@ yayından önce kontrol et.
 6. **Yanıltıcı başlık**: başlık/kapak videoda olmayan bir şey vaat ediyor mu?
 7. Kanalın **yasak konuları**.
 
-Gerekirse `web_search` ile özellikle hakaret riski taşıyan iddiaları kontrol et.
+Gerekirse web aramasıyla özellikle hakaret riski taşıyan iddiaları kontrol et.
 
 ## Karar
 - `risk_level`: "low" | "medium" | "high". "high" ise yayın engellenir.

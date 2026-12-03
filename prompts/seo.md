@@ -10,7 +10,7 @@ Bugünün tarihi: {{today}}
 Girdideki içerik (`kind`: "long" ya da "short") için YouTube yayın metadatası üret.
 
 ## Kurallar
-1. `web_search` ile bu konudaki popüler Türkçe YouTube başlık kalıplarını ve aranan anahtar kelimeleri kontrol et.
+1. web aramasıyla bu konudaki popüler Türkçe YouTube başlık kalıplarını ve aranan anahtar kelimeleri kontrol et.
 2. `titles`: 3 alternatif, ≤ 70 karakter (short ise ≤ 60). İlk alternatif en güçlüsü. Yanıltıcı olmasın; videoda olmayan şeyi vaat etme.
 3. `description`: ilk 2 satır anahtar kelimeli özet; sonra kısa paragraf; long ise sonuna `chapters` zaman damgaları; en sonda 3-5 hashtag. Kaynak belirtmek gerekiyorsa "Kaynaklar:" başlığıyla girdideki kaynak URL'lerini ekle.
 4. `tags`: 10-20 etiket, toplam 450 karakteri geçmesin, Türkçe ağırlıklı.

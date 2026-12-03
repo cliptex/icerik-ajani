@@ -5,10 +5,20 @@ import path from "path";
 import { z } from "zod";
 import type { Channel } from "./types";
 import { db } from "./supabase";
+import { geminiGenerate } from "./gemini";
 
 export type AgentName = "research" | "verify" | "script" | "shorts" | "seo" | "risk" | "visuals";
 
-const anthropic = new Anthropic(); // ANTHROPIC_API_KEY env'den okunur
+// Sağlayıcı: LLM_PROVIDER=gemini|anthropic. Boşsa hangi anahtar varsa o (önce Anthropic).
+let _anthropic: Anthropic | null = null;
+const anthropic = () => (_anthropic ??= new Anthropic());
+export function llmProvider(): "anthropic" | "gemini" {
+  const p = process.env.LLM_PROVIDER;
+  if (p === "gemini" || p === "anthropic") return p;
+  if (process.env.ANTHROPIC_API_KEY) return "anthropic";
+  if (process.env.GEMINI_API_KEY) return "gemini";
+  throw new Error("Ne ANTHROPIC_API_KEY ne GEMINI_API_KEY tanımlı");
+}
 const MODEL = process.env.ANTHROPIC_MODEL || "claude-sonnet-5-5";
 const MAX_SEARCHES = Number(process.env.WEB_SEARCH_MAX_USES || 8);
 const MAX_CONTINUATIONS = 5; // pause_turn için
@@ -101,7 +111,7 @@ export interface RunAgentOptions<S extends z.ZodTypeAny> {
 export interface AgentResult<T> {
   data: T;
   searched: { title: string; url: string }[];
-  usage: { input_tokens: number; output_tokens: number; web_searches: number };
+  usage: { input_tokens: number; output_tokens: number; web_searches: number; model?: string };
 }
 
 export async function runAgent<S extends z.ZodTypeAny>(opts: RunAgentOptions<S>): Promise<AgentResult<z.infer<S>>> {
@@ -136,15 +146,40 @@ async function runAgentInner<S extends z.ZodTypeAny>(opts: RunAgentOptions<S>): 
     today: new Date().toISOString().slice(0, 10),
   });
 
-  const messages: Anthropic.MessageParam[] = [
-    {
-      role: "user",
-      content:
-        "Girdi (JSON):\n```json\n" +
-        JSON.stringify(input, null, 2) +
-        "\n```\nSadece istenen şemaya uyan JSON döndür.",
-    },
-  ];
+  const userText =
+    "Girdi (JSON):\n```json\n" +
+    JSON.stringify(input, null, 2) +
+    "\n```\nSadece istenen şemaya uyan JSON döndür.";
+
+  let text: string;
+  let searched: { title: string; url: string }[];
+  let usage: Record<string, unknown>;
+
+  if (llmProvider() === "gemini") {
+    const r = await geminiGenerate({ system, user: userText, maxTokens, webSearch });
+    ({ text, searched, usage } = r);
+  } else {
+    const r = await runAnthropic(system, userText, maxTokens, webSearch, agent);
+    ({ text, searched, usage } = r);
+  }
+
+  let parsed: unknown;
+  try {
+    parsed = extractJson(text);
+  } catch (e) {
+    throw new Error(`${agent}: JSON parse hatası — ${(e as Error).message}\n---\n${text.slice(0, 1500)}`);
+  }
+
+  const result = schema.safeParse(parsed);
+  if (!result.success) {
+    throw new Error(`${agent}: şema doğrulama hatası — ${result.error.message}`);
+  }
+
+  return { data: result.data, searched, usage: usage as AgentResult<unknown>["usage"] };
+}
+
+async function runAnthropic(system: string, userText: string, maxTokens: number, webSearch: boolean, agent: string) {
+  const messages: Anthropic.MessageParam[] = [{ role: "user", content: userText }];
 
   const tools = webSearch
     ? ([{ type: "web_search_20250305", name: "web_search", max_uses: MAX_SEARCHES }] as unknown as Anthropic.Tool[])
@@ -154,7 +189,7 @@ async function runAgentInner<S extends z.ZodTypeAny>(opts: RunAgentOptions<S>): 
   const usage = { input_tokens: 0, output_tokens: 0, web_searches: 0 };
 
   for (let i = 0; i <= MAX_CONTINUATIONS; i++) {
-    const res = await anthropic.messages.create({
+    const res = await anthropic().messages.create({
       model: MODEL,
       max_tokens: maxTokens,
       system,
@@ -178,18 +213,5 @@ async function runAgentInner<S extends z.ZodTypeAny>(opts: RunAgentOptions<S>): 
     break;
   }
 
-  const text = finalText(allContent);
-  let parsed: unknown;
-  try {
-    parsed = extractJson(text);
-  } catch (e) {
-    throw new Error(`${agent}: JSON parse hatası — ${(e as Error).message}\n---\n${text.slice(0, 1500)}`);
-  }
-
-  const result = schema.safeParse(parsed);
-  if (!result.success) {
-    throw new Error(`${agent}: şema doğrulama hatası — ${result.error.message}`);
-  }
-
-  return { data: result.data, searched: searchedUrls(allContent), usage };
+  return { text: finalText(allContent), searched: searchedUrls(allContent), usage: { ...usage, model: MODEL } };
 }

@@ -15,7 +15,7 @@ Girdideki konu ve **doğrulanmış iddialar** ile uzun video (yaklaşık {{chann
 1. Sadece girdideki `claims` listesindeki bilgileri olgu olarak kullan.
    - `verified` → olgu olarak anlatılabilir.
    - `disputed` → "iddiaya göre", "bazı kaynaklara göre" gibi açıkça belirterek.
-   - Listede olmayan yeni sayı, tarih, skor, alıntı **uydurma**. Gerekirse `web_search` ile kontrol et; doğrulayamadığını kullanma.
+   - Listede olmayan yeni sayı, tarih, skor, alıntı **uydurma**. Gerekirse web aramasıyla kontrol et; doğrulayamadığını kullanma.
 2. Yapı: ilk 15 saniyede güçlü bir `hook` → bağlam → 3-6 bölüm → kapanış + izleyiciye soru (yorum için).
 3. Konuşma dili, kanal tonuna uygun; kısa cümleler; seslendirmeye uygun (parantez, madde işareti yok).
 4. Her bölüme `visual_notes` ekle (ekranda ne gösterilebilir: grafik, harita, arşiv görüntüsü vb.).

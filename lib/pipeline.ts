@@ -31,7 +31,7 @@ export async function researchTopics(channel_id: string, count: number, focus?: 
     .order("created_at", { ascending: false })
     .limit(60);
 
-  const { data, usage } = await runAgent({
+  const { data, usage, searched } = await runAgent({
     agent: "research",
     channel,
     input: { count, focus: focus ?? null, exclude_titles: (recent ?? []).map((t) => t.title) },
@@ -46,7 +46,8 @@ export async function researchTopics(channel_id: string, count: number, focus?: 
     summary: t.summary,
     why_now: t.why_now,
     score: t.score ?? null,
-    sources: t.sources ?? [],
+    // Gemini bazen kaynak listesini boş bırakır → arama sonuçlarından tamamla
+    sources: t.sources?.length ? t.sources : searched.slice(0, 3),
     status: "pending",
   }));
 

@@ -13,7 +13,7 @@ Girdideki onaylanmış konu için, videoda kullanılacak **somut iddiaları** ç
 
 ## Kurallar
 1. Konunun özetinden ve kaynaklarından 5-12 adet kontrol edilebilir iddia çıkar (tarih, skor, sayı, isim, alıntı, olay).
-2. Her iddia için `web_search` ile **en az 2 bağımsız kaynak** ara. Konunun kendi kaynaklarını tek başına yeterli sayma.
+2. Her iddia için web aramasıyla **en az 2 bağımsız kaynak** ara. Konunun kendi kaynaklarını tek başına yeterli sayma.
 3. `verdict` değerleri:
    - `verified`: en az 2 güvenilir kaynak açıkça doğruluyor
    - `disputed`: kaynaklar çelişiyor veya yalnızca tek kaynak var

@@ -13,7 +13,7 @@ Girdideki `count` kadar (varsayılan 5) **video konusu** öner. Girdide `focus` 
 `exclude_titles` listesindeki konuları ve onlara çok benzeyenleri **önerme**.
 
 ## Kurallar
-1. Mutlaka `web_search` aracını kullan. Güncel haberleri, gündemi ve aranma eğilimlerini kontrol et.
+1. Mutlaka web araması yap. Güncel haberleri, gündemi ve aranma eğilimlerini kontrol et.
 2. Her konu için en az 2 güvenilir kaynak bul. Kanalın öncelikli kaynaklarını tercih et.
 3. Yasak konulara girme. Clickbait olabilir ama yalan olmamalı.
 4. `score` (0-10): izlenme potansiyeli + güncellik + kanala uyum + kaynak sağlamlığı.

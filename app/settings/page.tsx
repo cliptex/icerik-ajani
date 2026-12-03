@@ -11,7 +11,8 @@ interface Status {
 }
 
 const ENV_TR: Record<string, string> = {
-  anthropic: "Anthropic API (ajanlar)",
+  llm: "Yapay zekâ anahtarı (Anthropic veya Gemini)",
+  llm_provider: "Ücretsiz Gemini kullanılıyor",
   supabase: "Supabase (veritabanı)",
   elevenlabs: "ElevenLabs (klon ses) — opsiyonel",
   google_oauth: "Google OAuth (YouTube bağlantısı)",
