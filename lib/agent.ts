@@ -7,7 +7,7 @@ import type { Channel } from "./types";
 import { db } from "./supabase";
 import { geminiGenerate } from "./gemini";
 
-export type AgentName = "research" | "verify" | "script" | "shorts" | "seo" | "risk" | "visuals";
+export type AgentName = "research" | "verify" | "script" | "shorts" | "seo" | "risk" | "visuals" | "editor";
 
 // Sağlayıcı: LLM_PROVIDER=gemini|anthropic. Boşsa hangi anahtar varsa o (önce Anthropic).
 let _anthropic: Anthropic | null = null;

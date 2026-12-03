@@ -21,6 +21,8 @@ Girdideki konu ve **doğrulanmış iddialar** ile uzun video (yaklaşık {{chann
 4. Her bölüme `visual_notes` ekle (ekranda ne gösterilebilir: grafik, harita, arşiv görüntüsü vb.).
 5. Kelime hedefi: dakikada ~140 kelime.
 6. `full_text`: hook + tüm bölümlerin birleşik seslendirme metni.
+7. Girdide `revise` varsa: bu bir düzeltme turudur. `issues_to_fix` içindeki her sorunu (iftira riski, doğrulanmamış bilgi, telif, reklam uygunluğu vb.) tamamen gider; sorunlu ifadeyi yumuşatmak yetmiyorsa çıkar. Geri kalan güçlü kısımları koru.
+8. İzleyiciyi tutacak bir anlatı kur: merak boşluğu aç, her bölümün sonunda bir sonrakine köprü kur, kanalın kendi yorumunu/bakışını ekle (sadece bilgi sıralama değil).
 
 ## Çıktı
 SADECE bu şemada JSON:

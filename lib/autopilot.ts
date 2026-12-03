@@ -1,0 +1,209 @@
+import "server-only";
+import { db } from "./supabase";
+import { researchTopics } from "./pipeline";
+import {
+  stepEditor, stepRisk, stepScript, stepSeoLong, stepSeoShort, stepShorts, stepVerify, stepVisuals,
+} from "./steps";
+import type { Channel, FullScript } from "./types";
+
+/**
+ * Otomatik pilot: her çağrıda hattı TEK adım ilerletir (Vercel 300 sn sınırı yüzünden).
+ * Öncelik: yarım kalan videoyu bitir → senaryo → doğrulama → editör kararı → yeni araştırma.
+ *
+ * Kanal ayarları (channels.settings):
+ *   autopilot (varsayılan true)  — bu kanal otomatik çalışsın mı
+ *   daily_videos (varsayılan 1)  — günde kaç konu onaylansın
+ *   daily_topics (varsayılan 4)  — araştırmada kaç aday üretilsin
+ */
+export interface StepResult {
+  idle: boolean;
+  action: string;
+  detail?: string;
+  topic_id?: string;
+  channel?: string;
+  error?: string;
+}
+
+const MAX_AUTO_ERRORS = 3;
+const MAX_SCRIPT_VERSIONS = 3; // risk yüksekse en fazla 2 kez yeniden yaz
+const RESEARCH_RETRY_MS = 60 * 60 * 1000;
+
+function istanbulDayStart(): Date {
+  // Europe/Istanbul = UTC+3 (yaz saati yok)
+  const now = new Date(Date.now() + 3 * 3600e3);
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - 3 * 3600e3);
+}
+
+async function activeChannels(): Promise<Channel[]> {
+  const { data } = await db().from("channels").select("*").order("created_at");
+  return ((data ?? []) as Channel[]).filter((c) => (c.settings as Record<string, unknown>)?.autopilot !== false);
+}
+
+async function bumpError(topicId: string, msg: string) {
+  const { data } = await db().from("topics").select("auto_errors").eq("id", topicId).single();
+  const n = (data?.auto_errors ?? 0) + 1;
+  await db().from("topics").update({
+    auto_errors: n,
+    notes: `⚠ Otomatik hat hatası (${n}/${MAX_AUTO_ERRORS}): ${msg}`.slice(0, 1000),
+  }).eq("id", topicId);
+}
+
+async function latestScript(topicId: string): Promise<FullScript | null> {
+  const { data } = await db().from("scripts").select("*").eq("topic_id", topicId)
+    .order("version", { ascending: false }).limit(1).maybeSingle();
+  return (data as FullScript) ?? null;
+}
+
+/** Konu bazlı adımı yürütür; hata olursa sayaç artırır. */
+async function onTopic(topicId: string, channel: string, action: string, fn: () => Promise<string | void>): Promise<StepResult> {
+  try {
+    const detail = (await fn()) || undefined;
+    return { idle: false, action, detail, topic_id: topicId, channel };
+  } catch (e) {
+    const msg = (e as Error).message.slice(0, 500);
+    await bumpError(topicId, `${action}: ${msg}`);
+    return { idle: false, action, topic_id: topicId, channel, error: msg };
+  }
+}
+
+export async function advanceOnce(): Promise<StepResult> {
+  const channels = await activeChannels();
+  if (!channels.length) return { idle: true, action: "Otomatik pilot kapalı" };
+  const chIds = channels.map((c) => c.id);
+  const chName = (id: string) => channels.find((c) => c.id === id)?.name ?? "";
+
+  const topicsIn = async (status: string) => {
+    const { data } = await db().from("topics").select("id, channel_id, title, notes, auto_errors, status")
+      .in("channel_id", chIds).eq("status", status).lt("auto_errors", MAX_AUTO_ERRORS)
+      .order("approved_at", { ascending: true, nullsFirst: false }).limit(5);
+    return data ?? [];
+  };
+
+  /* 1) Senaryosu yazılmış konuyu paket haline getir */
+  for (const t of await topicsIn("scripted")) {
+    const s = await latestScript(t.id);
+    const ch = chName(t.channel_id);
+    if (!s) {
+      return onTopic(t.id, ch, "Senaryo yazılıyor", async () => { await stepScript(t.id); });
+    }
+    if (!s.visual_plan?.length) {
+      return onTopic(t.id, ch, "Görsel plan hazırlanıyor", async () => { await stepVisuals(s.id); });
+    }
+    const { data: shorts } = await db().from("shorts").select("id, seo").eq("script_id", s.id).order("created_at");
+    if (!shorts?.length) {
+      return onTopic(t.id, ch, "Shorts yazılıyor", async () => {
+        const r = await stepShorts(s.id, 3);
+        return `${r.shorts?.length ?? 0} short`;
+      });
+    }
+    if (!(s.seo as { titles?: string[] })?.titles?.length) {
+      return onTopic(t.id, ch, "SEO hazırlanıyor", async () => { await stepSeoLong(s.id); });
+    }
+    const noSeo = shorts.find((x) => !(x.seo as { titles?: string[] })?.titles?.length);
+    if (noSeo) {
+      return onTopic(t.id, ch, "Short SEO hazırlanıyor", async () => { await stepSeoShort(noSeo.id); });
+    }
+    const risk = s.risk as { risk_level?: string; issues?: unknown[]; summary?: string };
+    if (!risk?.risk_level) {
+      return onTopic(t.id, ch, "Risk kontrolü", async () => {
+        const r = await stepRisk(s.id);
+        return `risk: ${r.risk.risk_level}`;
+      });
+    }
+    if (risk.risk_level === "high") {
+      if (s.version < MAX_SCRIPT_VERSIONS) {
+        return onTopic(t.id, ch, `Risk yüksek → senaryo düzeltiliyor (v${s.version + 1})`, async () => {
+          await stepScript(t.id, risk.issues);
+        });
+      }
+      await db().from("topics").update({
+        status: "rejected", notes: `🤖 ${s.version} denemede risk düşürülemedi: ${risk.summary ?? ""}`.slice(0, 1000),
+      }).eq("id", t.id);
+      return { idle: false, action: "Riskli konu elendi", topic_id: t.id, channel: ch };
+    }
+    await db().from("topics").update({
+      status: "ready", notes: `✅ Hazır — risk: ${risk.risk_level}. ${risk.summary ?? ""}`.slice(0, 1000),
+    }).eq("id", t.id);
+    return { idle: false, action: "Video paketi hazır", detail: t.title, topic_id: t.id, channel: ch };
+  }
+
+  /* 2) Doğrulanmış konunun senaryosu */
+  for (const t of await topicsIn("verified")) {
+    return onTopic(t.id, chName(t.channel_id), "Senaryo yazılıyor", async () => {
+      const r = await stepScript(t.id);
+      return `${r.script.word_count} kelime`;
+    });
+  }
+
+  /* 3) Onaylı konuyu doğrula (doğrulamayı geçemeyen elenir) */
+  for (const t of await topicsIn("approved")) {
+    if (t.notes?.startsWith("⚠ Doğrulama geçmedi")) {
+      await db().from("topics").update({ status: "rejected" }).eq("id", t.id);
+      return { idle: false, action: "Doğrulanamayan konu elendi", detail: t.title, topic_id: t.id, channel: chName(t.channel_id) };
+    }
+    return onTopic(t.id, chName(t.channel_id), "İddialar doğrulanıyor", async () => {
+      const r = await stepVerify(t.id);
+      return r.passed ? `geçti (${r.claims?.length} iddia)` : `geçmedi: ${r.notes}`;
+    });
+  }
+
+  /* 4) Editör: günlük kotaya göre bekleyen konulardan seç */
+  const dayStart = istanbulDayStart().toISOString();
+  for (const c of channels) {
+    const settings = (c.settings ?? {}) as Record<string, unknown>;
+    const quota = Number(settings.daily_videos ?? 1);
+    const { count: todayCount } = await db().from("topics").select("id", { count: "exact", head: true })
+      .eq("channel_id", c.id).gte("approved_at", dayStart);
+    const left = quota - (todayCount ?? 0);
+    if (left <= 0) continue;
+
+    const { count: pendingCount } = await db().from("topics").select("id", { count: "exact", head: true })
+      .eq("channel_id", c.id).eq("status", "pending");
+    if (pendingCount) {
+      try {
+        const r = await stepEditor(c.id, left);
+        // Hepsi reddedildiyse aynı gün yeniden araştırma yapılabilsin
+        if (r.approved === 0) await setSetting(c, { last_research_at: null });
+        return { idle: false, action: "Editör konu seçti", detail: `${r.approved} onay, ${r.rejected} ret`, channel: c.name };
+      } catch (e) {
+        return { idle: false, action: "Editör", channel: c.name, error: (e as Error).message.slice(0, 500) };
+      }
+    }
+
+    /* 5) Bekleyen aday yoksa yeni araştırma (günde bir; hata olursa 1 saat sonra tekrar) */
+    const last = settings.last_research_at ? new Date(String(settings.last_research_at)) : null;
+    const lastTry = settings.last_research_try ? new Date(String(settings.last_research_try)).getTime() : 0;
+    const researchedToday = last && last.toISOString() >= dayStart;
+    if (researchedToday || Date.now() - lastTry < RESEARCH_RETRY_MS) continue;
+
+    await setSetting(c, { last_research_try: new Date().toISOString() });
+    try {
+      const r = await researchTopics(c.id, Number(settings.daily_topics ?? 4));
+      await setSetting(c, { last_research_at: new Date().toISOString() });
+      return { idle: false, action: "Yeni konular araştırıldı", detail: `${r.topics?.length ?? 0} aday`, channel: c.name };
+    } catch (e) {
+      return { idle: false, action: "Araştırma", channel: c.name, error: (e as Error).message.slice(0, 500) };
+    }
+  }
+
+  return { idle: true, action: "Yapılacak iş yok — bugünkü kota doldu ya da bekleyen konu yok" };
+}
+
+async function setSetting(c: Channel, patch: Record<string, unknown>) {
+  const { data } = await db().from("channels").select("settings").eq("id", c.id).single();
+  const settings = { ...(data?.settings ?? {}), ...patch };
+  await db().from("channels").update({ settings }).eq("id", c.id);
+  c.settings = settings;
+}
+
+/** Süre bütçesi içinde art arda adım çalıştırır (cron için). */
+export async function advanceFor(budgetMs: number) {
+  const started = Date.now();
+  const log: StepResult[] = [];
+  while (Date.now() - started < budgetMs) {
+    const r = await advanceOnce();
+    log.push(r);
+    if (r.idle) break;
+  }
+  return log;
+}

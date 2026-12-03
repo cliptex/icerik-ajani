@@ -4,6 +4,7 @@ export type TopicStatus =
   | "rejected"
   | "verified"
   | "scripted"
+  | "ready"
   | "published";
 
 export interface Channel {
@@ -36,6 +37,7 @@ export interface Topic {
   sources: Source[];
   status: TopicStatus;
   notes: string | null;
+  auto_errors?: number;
   created_at: string;
 }
 

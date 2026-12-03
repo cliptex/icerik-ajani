@@ -4,17 +4,18 @@ import { useCallback, useEffect, useState } from "react";
 import type { Channel, Claim, Script, Topic, TopicStatus } from "@/lib/types";
 
 const TABS: { key: TopicStatus | "all"; label: string }[] = [
+  { key: "ready", label: "✅ Hazır" },
   { key: "pending", label: "Bekleyen" },
   { key: "approved", label: "Onaylı" },
   { key: "verified", label: "Doğrulandı" },
-  { key: "scripted", label: "Senaryolu" },
+  { key: "scripted", label: "Hazırlanıyor" },
   { key: "rejected", label: "Reddedildi" },
   { key: "all", label: "Tümü" },
 ];
 
 const STATUS_TR: Record<string, string> = {
   pending: "bekliyor", approved: "onaylı", rejected: "reddedildi",
-  verified: "doğrulandı", scripted: "senaryolu", published: "yayında",
+  verified: "doğrulandı", scripted: "hazırlanıyor", ready: "hazır", published: "yayında",
   disputed: "tartışmalı", false: "yanlış", unverifiable: "doğrulanamadı",
 };
 
@@ -31,7 +32,8 @@ async function api<T>(url: string, init?: RequestInit): Promise<T> {
 export default function Panel() {
   const [channels, setChannels] = useState<Channel[]>([]);
   const [channelId, setChannelId] = useState("");
-  const [tab, setTab] = useState<TopicStatus | "all">("pending");
+  const [tab, setTab] = useState<TopicStatus | "all">("ready");
+  const [auto, setAuto] = useState<{ running: boolean; log: string[] }>({ running: false, log: [] });
   const [topics, setTopics] = useState<Topic[]>([]);
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);
@@ -75,9 +77,36 @@ export default function Panel() {
       await load();
     });
 
+  // Otomatik pilot: iş kalmayana kadar adım adım ilerlet (her adım ayrı istek → 300 sn sınırına takılmaz)
+  const runAuto = async () => {
+    setAuto({ running: true, log: ["Başladı…"] });
+    const add = (line: string) => setAuto((a) => ({ ...a, log: [...a.log, line].slice(-40) }));
+    try {
+      for (let i = 0; i < 40; i++) {
+        const r = await api<{ idle: boolean; action: string; detail?: string; channel?: string; error?: string }>(
+          "/api/autopilot/step", { method: "POST" }
+        );
+        add(`${r.error ? "⚠" : r.idle ? "■" : "✓"} ${r.channel ? `[${r.channel}] ` : ""}${r.action}${r.detail ? ` — ${r.detail}` : ""}${r.error ? ` — ${r.error}` : ""}`);
+        await load();
+        if (r.idle) break;
+      }
+    } catch (e) {
+      add(`⚠ ${(e as Error).message}`);
+    } finally {
+      setAuto((a) => ({ ...a, running: false }));
+    }
+  };
+
+  const openPackage = (t: Topic) =>
+    run(t.id, async () => {
+      const r = await api<{ scripts: { id: string }[] }>(`/api/topics/${t.id}`);
+      if (r.scripts[0]) location.href = `/scripts/${r.scripts[0].id}`;
+    });
+
   const decide = (t: Topic, action: "approve" | "reject" | "reset") =>
     run(t.id, async () => {
       await api(`/api/topics/${t.id}`, { method: "PATCH", body: JSON.stringify({ action }) });
+      notify(action === "approve" ? "Onaylandı → 'Onaylı' sekmesine taşındı" : action === "reject" ? "Reddedildi" : "Geri alındı");
       setTopics((list) => list.filter((x) => x.id !== t.id || tab === "all"));
       if (tab === "all") await load();
     });
@@ -98,10 +127,26 @@ export default function Panel() {
     <main>
       <h1>Konular</h1>
 
-      <div className="bar">
-        <select value={channelId} onChange={(e) => setChannelId(e.target.value)}>
-          {channels.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-        </select>
+      <div className="card" style={{ borderColor: "var(--accent)" }}>
+        <div className="row">
+          <div>
+            <div className="title">🤖 Otomatik pilot</div>
+            <div className="small muted">
+              Ajanlar konu bulur, editör seçer, iddiaları doğrular, senaryo + shorts + SEO yazar, risk kontrolü yapar.
+              Hazır paketler "✅ Hazır" sekmesine düşer; sana ses kaydı ve yayın onayı kalır. Her 30 dk'da kendiliğinden çalışır.
+            </div>
+          </div>
+          <button className="primary" disabled={auto.running} onClick={runAuto}>
+            {auto.running ? "Çalışıyor…" : "Şimdi çalıştır"}
+          </button>
+        </div>
+        {auto.log.length > 0 && <pre className="script small" style={{ marginTop: 8, maxHeight: 220 }}>{auto.log.join("\n")}</pre>}
+      </div>
+
+      <details style={{ marginBottom: 12 }}>
+        <summary className="small muted">Elle konu araştır</summary>
+      <div className="bar" style={{ marginTop: 8 }}>
+
         <input
           placeholder="Odak (opsiyonel): ör. Süper Lig transferleri"
           value={focus} onChange={(e) => setFocus(e.target.value)} style={{ flex: 1, minWidth: 200 }}
@@ -113,6 +158,13 @@ export default function Panel() {
         <button className="primary" disabled={!channelId || busy.research} onClick={research}>
           {busy.research ? "Araştırılıyor…" : "Konu araştır"}
         </button>
+      </div>
+      </details>
+
+      <div className="bar">
+        <select value={channelId} onChange={(e) => setChannelId(e.target.value)}>
+          {channels.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+        </select>
       </div>
 
       <div className="tabs">
@@ -158,6 +210,11 @@ export default function Panel() {
               {(t.status === "verified" || t.status === "scripted") && (
                 <button className="primary" disabled={busy[t.id]} onClick={() => agent(t, "script")}>
                   {busy[t.id] ? "Yazılıyor…" : t.status === "scripted" ? "Yeni versiyon" : "Senaryo yaz"}
+                </button>
+              )}
+              {(t.status === "ready" || t.status === "scripted" || t.status === "published") && (
+                <button className="ok" disabled={busy[t.id]} onClick={() => openPackage(t)}>
+                  {t.status === "ready" ? "🎙 Kaydet & yayınla →" : "Paketi aç →"}
                 </button>
               )}
               <button onClick={() => setOpen(open === t.id ? null : t.id)}>

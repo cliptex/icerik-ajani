@@ -19,7 +19,7 @@ const ENV_TR: Record<string, string> = {
   google_oauth: "Google OAuth (YouTube bağlantısı)",
   youtube_upload: "Otomatik YouTube yükleme",
   worker_dispatch: "Render'ı anında başlat (GitHub token) — opsiyonel",
-  cron: "Günlük otomatik araştırma",
+  cron: "Otomatik pilot zamanlayıcısı (CRON_SECRET)",
   panel_password: "Panel şifresi",
 };
 
@@ -156,12 +156,16 @@ export default function Settings() {
             </div>
             <div className="bar" style={{ marginTop: 10 }}>
               <label className="inline small">
-                <input type="checkbox" defaultChecked={s.auto_research !== false}
-                  onChange={(e) => save(c, { settings: { auto_research: e.target.checked } })} />
-                Her sabah otomatik konu araştır
+                <input type="checkbox" defaultChecked={s.autopilot !== false}
+                  onChange={(e) => save(c, { settings: { autopilot: e.target.checked } })} />
+                Otomatik pilot açık
               </label>
-              <label className="inline small">Günlük konu
-                <input type="number" min={1} max={10} defaultValue={Number(s.daily_topics ?? 5)} style={{ width: 60 }}
+              <label className="inline small">Günde hazırlanacak video
+                <input type="number" min={0} max={5} defaultValue={Number(s.daily_videos ?? 1)} style={{ width: 60 }}
+                  onBlur={(e) => save(c, { settings: { daily_videos: Number(e.target.value) } })} />
+              </label>
+              <label className="inline small">Araştırmada aday konu
+                <input type="number" min={2} max={10} defaultValue={Number(s.daily_topics ?? 4)} style={{ width: 60 }}
                   onBlur={(e) => save(c, { settings: { daily_topics: Number(e.target.value) } })} />
               </label>
               <label className="inline small">Video süresi (dk)
