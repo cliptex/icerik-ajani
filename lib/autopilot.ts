@@ -105,6 +105,18 @@ export async function advanceOnce(): Promise<StepResult> {
     if (!s) {
       return onTopic(t.id, ch, "Senaryo yazılıyor", async () => { await stepScript(t.id); });
     }
+    // Senaryo hedef süreye göre çok kısaysa (zayıf/yedek model) bir kez genişlettir
+    const ch_ = channels.find((c) => c.id === t.channel_id);
+    const targetWords = (ch_?.target_length_min ?? 8) * 140;
+    if (s.version < 2 && (s.word_count ?? 0) < targetWords * 0.7) {
+      return onTopic(t.id, ch, `Senaryo kısa (${s.word_count} kelime) → genişletiliyor`, async () => {
+        await stepScript(t.id, [{
+          type: "length", severity: "medium",
+          fix: `Metin ${s.word_count} kelime; en az ${Math.round(targetWords * 0.9)} kelime olmalı. Yeni bilgi UYDURMA: ` +
+            "doğrulanmış iddiaları derinleştir, bağlam/karşılaştırma/örnek ekle. Doğrulanmış listede olmayan istatistik varsa çıkar.",
+        }]);
+      });
+    }
     if (!s.visual_plan?.length) {
       return onTopic(t.id, ch, "Görsel plan hazırlanıyor", async () => { await stepVisuals(s.id); });
     }
