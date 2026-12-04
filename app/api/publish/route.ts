@@ -34,6 +34,7 @@ export const POST = handle(async (req) => {
     seo.description ?? "",
     seo.chapters?.length && !short ? "\n" + seo.chapters.map((c) => `${c.time} ${c.label}`).join("\n") : "",
     seo.hashtags?.length ? "\n" + seo.hashtags.join(" ") : "",
+    "\nStok görüntüler: Pexels / Pixabay",
   ]
     .filter(Boolean)
     .join("\n")

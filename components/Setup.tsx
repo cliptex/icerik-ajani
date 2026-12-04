@@ -32,9 +32,9 @@ export function setupItems(s: Status): Item[] {
     { ok: s.voice_profile, required: true, title: "Ses profili (senin sesin)",
       how: "Ayarlar → Ses profili: 3 kısa metni oku, kaydet" },
     { ok: workerAge !== null && workerAge < 24 * 7, required: true, title: "Video worker'ı (GitHub Actions)",
-      how: "GitHub → cliptex/icerik-ajani → Settings → Secrets → Actions: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, PEXELS_API_KEY, CRON_SECRET" },
-    { ok: !!s.worker?.pexels, required: false, title: "Stok video (Pexels)",
-      how: "pexels.com/api (ücretsiz) → GitHub secret PEXELS_API_KEY. Yoksa videolar düz arka planla çıkar." },
+      how: "GitHub → cliptex/icerik-ajani → Settings → Secrets → Actions: SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, CRON_SECRET (+ PIXABAY_API_KEY)" },
+    { ok: !!s.worker?.pexels, required: false, title: "Stok video (Pixabay veya Pexels)",
+      how: "pixabay.com/api/docs → giriş yap, sayfadaki 'key' değeri → GitHub secret PIXABAY_API_KEY. Yoksa videolar düz arka planla çıkar." },
     { ok: e.worker_dispatch, required: false, title: "Videoyu anında başlat",
       how: "GitHub fine-grained token (bu repo, Actions: write) → Vercel'e GITHUB_DISPATCH_TOKEN. Yoksa 30 dk içinde başlar." },
   ];

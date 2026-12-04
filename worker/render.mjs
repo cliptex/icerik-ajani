@@ -17,6 +17,7 @@ const sb = process.env.SUPABASE_URL
   : null;
 const BUCKET = "media";
 const PEXELS = process.env.PEXELS_API_KEY;
+const PIXABAY = process.env.PIXABAY_API_KEY;
 const MAX_MB = Number(process.env.MAX_UPLOAD_MB || 48);
 const TIME_BUDGET_MS = Number(process.env.TIME_BUDGET_MIN || 150) * 60 * 1000;
 const FONT = "DejaVu Sans";
@@ -102,6 +103,45 @@ async function pexelsClips(queries, orientation, want, dir) {
   return files;
 }
 
+/* Pixabay (Pexels anahtarı yoksa): ücretsiz, kaynak belirtilmesi isteniyor — açıklamaya eklenir */
+async function pixabayClips(queries, orientation, want, dir) {
+  if (!PIXABAY) return [];
+  const files = [];
+  for (const q of queries) {
+    if (files.length >= want) break;
+    const u = `https://pixabay.com/api/videos/?${new URLSearchParams({
+      key: PIXABAY, q: q.slice(0, 100), video_type: "film", safesearch: "true", per_page: "10",
+    })}`;
+    const r = await fetch(u);
+    if (!r.ok) { log("pixabay", r.status, q); continue; }
+    const { hits = [] } = await r.json();
+    // dikeyde önce dikey klipler, yoksa yataydan ortası kırpılır
+    const sorted = orientation === "portrait"
+      ? [...hits].sort((a, b) => (b.videos?.medium?.height > b.videos?.medium?.width) - (a.videos?.medium?.height > a.videos?.medium?.width))
+      : hits;
+    for (const v of sorted) {
+      if (files.length >= want) break;
+      if (usedVideoIds.has(`pb-${v.id}`) || (v.duration ?? 0) < 3) continue;
+      const f = [v.videos?.medium, v.videos?.small, v.videos?.large].find((x) => x?.url);
+      if (!f) continue;
+      usedVideoIds.add(`pb-${v.id}`);
+      const dest = path.join(dir, `pb-${v.id}.mp4`);
+      try { await fetchFile(f.url, dest); files.push({ file: dest, dur: v.duration || 8 }); }
+      catch (e) { log("pixabay indirme", e.message); }
+      break; // her sorgudan 1 klip → çeşitlilik
+    }
+  }
+  return files;
+}
+
+async function stockClips(queries, orientation, want, dir) {
+  if (PEXELS) {
+    const c = await pexelsClips(queries, orientation, want, dir);
+    if (c.length) return c;
+  }
+  return pixabayClips(queries, orientation, want, dir);
+}
+
 /* ───────────── altyazı (ASS) ───────────── */
 
 function assTime(t) {
@@ -161,7 +201,7 @@ async function buildSegmentVideo(seg, { w, h, orientation, dir, i }) {
   const out = path.join(dir, `seg-${i}.mp4`);
   const shotLen = orientation === "portrait" ? 3.5 : 5;
   const nShots = Math.max(1, Math.ceil(seg.dur / shotLen));
-  const clips = await pexelsClips(seg.queries, orientation, Math.min(nShots, 6), dir);
+  const clips = await stockClips(seg.queries, orientation, Math.min(nShots, 6), dir);
 
   const shots = [];
   if (clips.length) {
@@ -523,7 +563,7 @@ async function main() {
   // Panelde "worker son çalışma" göstermek için
   await sb.from("app_settings").upsert({
     key: "worker_heartbeat",
-    value: { at: new Date().toISOString(), pexels: Boolean(PEXELS), youtube: process.env.YOUTUBE_UPLOAD_ENABLED === "true" },
+    value: { at: new Date().toISOString(), pexels: Boolean(PEXELS || PIXABAY), stock: PEXELS ? "pexels" : PIXABAY ? "pixabay" : null, youtube: process.env.YOUTUBE_UPLOAD_ENABLED === "true" },
   });
 
   // takılı kalmış işleri geri al (90 dk'dan eski 'rendering')
