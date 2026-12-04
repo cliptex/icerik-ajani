@@ -337,7 +337,14 @@ export async function getState() {
 export async function advanceFor(budgetMs: number) {
   const started = Date.now();
   const log: StepResult[] = [];
-  while (Date.now() - started < budgetMs) {
+  const MAX_STEPS = 15;
+  while (Date.now() - started < budgetMs && log.length < MAX_STEPS) {
+    // Emniyet: aynı konuda aynı işlem art arda tekrarlanıyorsa (ilerleme yok) dur
+    const [a, b] = log.slice(-2);
+    if (a && b && a.topic_id && a.topic_id === b.topic_id && a.action === b.action && !a.error && !b.error) {
+      log.push({ idle: true, action: `Döngü koruması: "${a.action}" tekrarlandı, durduruldu`, topic_id: a.topic_id });
+      break;
+    }
     if (!(await tryLock())) {
       log.push({ idle: true, action: "Başka bir adım çalışıyor, sonraki turda devam" });
       break;

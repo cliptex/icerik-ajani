@@ -6,6 +6,7 @@ import { handle } from "@/lib/http";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
+export const fetchCache = "force-no-store";
 
 // Panel "Şimdi çalıştır": adımı ARKA PLANDA başlatır ve hemen döner.
 // Tarayıcı /api/autopilot/status ile ilerlemeyi izler — bağlantı kopsa da iş devam eder.

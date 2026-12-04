@@ -92,6 +92,7 @@ async function generate(
         : {};
     const res = await fetch(`${API}/${model}:generateContent`, {
       method: "POST",
+      cache: "no-store",
       headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY! },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },

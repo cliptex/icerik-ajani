@@ -61,6 +61,7 @@ export async function groqGenerate(c: LlmCall): Promise<LlmResult> {
     for (let attempt = 0; attempt < 4; attempt++) {
       const res = await fetch("https://api.groq.com/openai/v1/chat/completions", {
         method: "POST",
+        cache: "no-store",
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
         body: JSON.stringify({
           model,

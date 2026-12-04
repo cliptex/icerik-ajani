@@ -4,6 +4,7 @@ import { advanceFor } from "@/lib/autopilot";
 export const runtime = "nodejs";
 export const maxDuration = 300;
 export const dynamic = "force-dynamic";
+export const fetchCache = "force-no-store";
 
 // GitHub Actions (30 dk'da bir) ve Vercel Cron çağırır. Authorization: Bearer <CRON_SECRET>
 export async function GET(req: Request) {

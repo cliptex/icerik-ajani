@@ -20,6 +20,7 @@ export async function webSearch(query: string, maxResults = 5): Promise<SearchHi
   if (!key) throw new Error("TAVILY_API_KEY tanımlı değil (app.tavily.com → ücretsiz anahtar)");
   const res = await fetch("https://api.tavily.com/search", {
     method: "POST",
+    cache: "no-store",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${key}` },
     body: JSON.stringify({
       query,
