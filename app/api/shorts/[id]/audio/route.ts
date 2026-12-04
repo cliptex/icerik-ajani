@@ -6,7 +6,8 @@ import { assertPath, removeFiles } from "@/lib/storage";
 
 const Body = z.object({ path: z.string(), duration_sec: z.number().positive().optional() });
 
-export async function POST(req: Request, { params }: { params: { id: string } }) {
+export async function POST(req: Request, { params: p }: { params: Promise<{ id: string }> }) {
+  const params = await p;
   try {
     const b = Body.parse(await req.json());
     assertPath(b.path);

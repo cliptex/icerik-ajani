@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 // PANEL_PASSWORD tanımlıysa tüm panel + API basic auth ile korunur.
-export function middleware(req: NextRequest) {
+export function proxy(req: NextRequest) {
   const pass = process.env.PANEL_PASSWORD;
   if (!pass) return NextResponse.next();
 

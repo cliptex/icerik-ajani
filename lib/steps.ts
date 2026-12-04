@@ -1,7 +1,7 @@
 import "server-only";
 import { z } from "zod";
 import { runAgent } from "./agent";
-import { db } from "./supabase";
+import { db, must } from "./supabase";
 import { getChannel, getScript, getShort, getTopic, HttpError } from "./http";
 import type { Claim, VoiceTake } from "./types";
 
@@ -42,7 +42,7 @@ export async function stepVerify(topicId: string) {
     maxTokens: 8000,
   });
 
-  await db().from("claims").delete().eq("topic_id", topic.id);
+  await must(db().from("claims").delete().eq("topic_id", topic.id), "eski iddiaları silme");
   const { data: claims, error } = await db()
     .from("claims")
     .insert(
@@ -58,13 +58,13 @@ export async function stepVerify(topicId: string) {
   const falseCount = data.claims.filter((c) => c.verdict === "false").length;
   const passed = data.topic_ok && verifiedCount >= 2 && falseCount === 0;
 
-  await db()
-    .from("topics")
-    .update({
+  await must(
+    db().from("topics").update({
       status: passed ? "verified" : "approved",
       notes: passed ? data.notes : `⚠ Doğrulama geçmedi: ${data.notes}`,
-    })
-    .eq("id", topic.id);
+    }).eq("id", topic.id),
+    "doğrulama sonucunu kaydetme"
+  );
 
   return { passed, claims, notes: data.notes, usage };
 }
@@ -127,7 +127,7 @@ export async function stepScript(topicId: string, reviseNotes?: unknown) {
     .single();
   if (error) throw new Error(error.message);
 
-  await db().from("topics").update({ status: "scripted" }).eq("id", topic.id);
+  await must(db().from("topics").update({ status: "scripted" }).eq("id", topic.id), "konu durumu (scripted)");
   return { script, usage };
 }
 
@@ -341,10 +341,10 @@ export async function stepEditor(channelId: string, maxApprove: number) {
   for (const d of data.decisions) {
     if (!ids.has(d.id)) continue; // modelin uydurduğu id'leri yok say
     const approve = d.decision === "approve" && approved < maxApprove;
-    await db().from("topics").update({
+    await must(db().from("topics").update({
       status: approve ? "approved" : "rejected",
       notes: `🤖 Editör: ${d.reason}`.slice(0, 1000),
-    }).eq("id", d.id);
+    }).eq("id", d.id), "editör kararı");
     approve ? approved++ : rejected++;
   }
   return { approved, rejected, usage };

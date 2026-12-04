@@ -35,7 +35,7 @@ export default function Recorder({
   const rec = useRef<MediaRecorder | null>(null);
   const startedAt = useRef(0);
   const durRef = useRef(0);
-  const timer = useRef<ReturnType<typeof setInterval>>();
+  const timer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
 
   useEffect(() => {
     setExistingUrl("");

@@ -11,7 +11,8 @@ const Body = z.object({
 });
 
 // Bir bölümün ses kaydını kaydet (aynı bölüm için eskisinin yerine geçer)
-export async function POST(req: Request, { params }: { params: { id: string } }) {
+export async function POST(req: Request, { params: p }: { params: Promise<{ id: string }> }) {
+  const params = await p;
   try {
     const b = Body.parse(await req.json());
     assertPath(b.path);
@@ -49,7 +50,8 @@ export async function POST(req: Request, { params }: { params: { id: string } })
 }
 
 // Kaydı sil
-export async function DELETE(req: Request, { params }: { params: { id: string } }) {
+export async function DELETE(req: Request, { params: p }: { params: Promise<{ id: string }> }) {
+  const params = await p;
   const idx = Number(new URL(req.url).searchParams.get("section_index"));
   const { data } = await db()
     .from("voice_takes")

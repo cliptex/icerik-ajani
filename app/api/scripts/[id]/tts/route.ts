@@ -8,7 +8,8 @@ export const runtime = "nodejs";
 export const maxDuration = 300;
 
 // Kaydı eksik bölümleri (senin klon sesinle) seslendirir. Kaydettiğin bölümlere dokunmaz.
-export async function POST(_req: Request, { params }: { params: { id: string } }) {
+export async function POST(_req: Request, { params: p }: { params: Promise<{ id: string }> }) {
+  const params = await p;
   try {
     if (!ttsConfigured()) return fail("ELEVENLABS_API_KEY tanımlı değil", 412);
     const script = await getScript(params.id);

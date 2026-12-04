@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useParams } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Recorder from "@/components/Recorder";
 import { api, mediaUrl, post } from "@/components/api";
@@ -34,7 +35,8 @@ interface Workspace {
 
 const JOB_TR = { queued: "kuyrukta", rendering: "hazırlanıyor", done: "hazır", failed: "hata" } as const;
 
-export default function ScriptWorkspace({ params }: { params: { id: string } }) {
+export default function ScriptWorkspace() {
+  const params = useParams<{ id: string }>();
   const [ws, setWs] = useState<Workspace | null>(null);
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [toast, setToast] = useState<{ msg: string; err?: boolean } | null>(null);

@@ -1,5 +1,5 @@
 import "server-only";
-import { db } from "./supabase";
+import { db, must } from "./supabase";
 import { researchTopics } from "./pipeline";
 import {
   stepEditor, stepRisk, stepScript, stepSeoLong, stepSeoShort, stepShorts, stepVerify, stepVisuals,
@@ -50,14 +50,14 @@ const TRANSIENT = /zaman aşımı|aborted|high demand|overloaded|unavailable|kot
 async function bumpError(topicId: string, msg: string) {
   const { data } = await db().from("topics").select("auto_errors").eq("id", topicId).single();
   if (TRANSIENT.test(msg)) {
-    await db().from("topics").update({ notes: `⏳ Geçici hata, sonraki turda tekrar denenecek: ${msg}`.slice(0, 1000) }).eq("id", topicId);
+    await must(db().from("topics").update({ notes: `⏳ Geçici hata, sonraki turda tekrar denenecek: ${msg}`.slice(0, 1000) }).eq("id", topicId), "geçici hata notu");
     return;
   }
   const n = (data?.auto_errors ?? 0) + 1;
-  await db().from("topics").update({
+  await must(db().from("topics").update({
     auto_errors: n,
     notes: `⚠ Otomatik hat hatası (${n}/${MAX_AUTO_ERRORS}): ${msg}`.slice(0, 1000),
-  }).eq("id", topicId);
+  }).eq("id", topicId), "hata sayacı");
 }
 
 async function latestScript(topicId: string): Promise<FullScript | null> {
@@ -94,8 +94,8 @@ export async function advanceOnce(): Promise<StepResult> {
 
   /* 0) Ses profili sonradan eklendiyse: sesi bekleyen hazır paketleri seslendirmeye geri al */
   if (await getVoiceProfile()) {
-    await db().from("topics").update({ status: "scripted" })
-      .eq("status", "ready").like("notes", "%Ses profili olmadığı için%");
+    await must(db().from("topics").update({ status: "scripted" })
+      .eq("status", "ready").like("notes", "%Ses profili olmadığı için%"), "sesi bekleyen paketleri geri alma");
   }
 
   /* 1) Senaryosu yazılmış konuyu paket haline getir */
@@ -147,9 +147,9 @@ export async function advanceOnce(): Promise<StepResult> {
           await stepScript(t.id, risk.issues);
         });
       }
-      await db().from("topics").update({
+      await must(db().from("topics").update({
         status: "rejected", notes: `🤖 ${s.version} denemede risk düşürülemedi: ${risk.summary ?? ""}`.slice(0, 1000),
-      }).eq("id", t.id);
+      }).eq("id", t.id), "riskli konuyu eleme");
       return { idle: false, action: "Riskli konu elendi", topic_id: t.id, channel: ch };
     }
     // Risk tamam → (ses profili varsa) senin sesinle seslendir → videoları render et → hazır
@@ -169,7 +169,7 @@ export async function advanceOnce(): Promise<StepResult> {
   /* 3) Onaylı konuyu doğrula (doğrulamayı geçemeyen elenir) */
   for (const t of await topicsIn("approved")) {
     if (t.notes?.startsWith("⚠ Doğrulama geçmedi")) {
-      await db().from("topics").update({ status: "rejected" }).eq("id", t.id);
+      await must(db().from("topics").update({ status: "rejected" }).eq("id", t.id), "doğrulanamayan konuyu eleme");
       return { idle: false, action: "Doğrulanamayan konu elendi", detail: t.title, topic_id: t.id, channel: chName(t.channel_id) };
     }
     return onTopic(t.id, chName(t.channel_id), "İddialar doğrulanıyor", async () => {
@@ -225,7 +225,7 @@ export async function advanceOnce(): Promise<StepResult> {
 async function setSetting(c: Channel, patch: Record<string, unknown>) {
   const { data } = await db().from("channels").select("settings").eq("id", c.id).single();
   const settings = { ...(data?.settings ?? {}), ...patch };
-  await db().from("channels").update({ settings }).eq("id", c.id);
+  await must(db().from("channels").update({ settings }).eq("id", c.id), "kanal ayarı");
   c.settings = settings;
 }
 
@@ -238,7 +238,7 @@ async function advanceMedia(
   risk: { risk_level?: string; summary?: string }
 ): Promise<StepResult | "wait"> {
   const setReady = async (note: string) => {
-    await db().from("topics").update({ status: "ready", notes: note.slice(0, 1000) }).eq("id", t.id);
+    await must(db().from("topics").update({ status: "ready", notes: note.slice(0, 1000) }).eq("id", t.id), "konuyu hazır işaretleme");
   };
 
   const profile = await getVoiceProfile();
@@ -322,7 +322,8 @@ export async function runStepHoldingLock(): Promise<StepResult> {
   } catch (e) {
     result = { idle: false, action: "Otomatik pilot", error: (e as Error).message.slice(0, 500) };
   }
-  await db().rpc("autopilot_unlock", { entry: { ...result, at: new Date().toISOString() } });
+  const un = await db().rpc("autopilot_unlock", { entry: { ...result, at: new Date().toISOString() } });
+  if (un.error) console.error("[autopilot] kilit bırakılamadı (TTL sonunda kendiliğinden açılır):", un.error.message);
   return result;
 }
 

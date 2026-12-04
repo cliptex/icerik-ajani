@@ -7,7 +7,8 @@ import { synthesize, ttsConfigured, voiceIdFor } from "@/lib/tts";
 export const runtime = "nodejs";
 export const maxDuration = 120;
 
-export async function POST(_req: Request, { params }: { params: { id: string } }) {
+export async function POST(_req: Request, { params: p }: { params: Promise<{ id: string }> }) {
+  const params = await p;
   try {
     if (!ttsConfigured()) return fail("ELEVENLABS_API_KEY tanımlı değil", 412);
     const short = await getShort(params.id);

@@ -11,10 +11,11 @@ const Patch = z.object({
   target_length_min: z.number().int().min(1).max(60).optional(),
   banned_topics: z.array(z.string()).optional(),
   preferred_sources: z.array(z.string()).optional(),
-  settings: z.record(z.unknown()).optional(), // mevcut ayarlarla birleştirilir
+  settings: z.record(z.string(), z.unknown()).optional(), // mevcut ayarlarla birleştirilir
 });
 
-export async function PATCH(req: Request, { params }: { params: { id: string } }) {
+export async function PATCH(req: Request, { params: p }: { params: Promise<{ id: string }> }) {
+  const params = await p;
   const parsed = Patch.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) return fail(parsed.error.message);
   const { settings, ...rest } = parsed.data;

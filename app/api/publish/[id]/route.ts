@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
-import { db } from "@/lib/supabase";
+import { db, must } from "@/lib/supabase";
 import { fail } from "@/lib/http";
 
 const Body = z.object({
@@ -9,7 +9,8 @@ const Body = z.object({
 });
 
 // Elle yükleme yapıldıysa "yayınlandı" işaretle, iptal et ya da tekrar dene
-export async function PATCH(req: Request, { params }: { params: { id: string } }) {
+export async function PATCH(req: Request, { params: p }: { params: Promise<{ id: string }> }) {
+  const params = await p;
   const parsed = Body.safeParse(await req.json().catch(() => ({})));
   if (!parsed.success) return fail(parsed.error.message);
   const { action, youtube_video_id } = parsed.data;
@@ -25,7 +26,7 @@ export async function PATCH(req: Request, { params }: { params: { id: string } }
   if (error) return fail(error.message, 500);
 
   if (action === "mark_published" && data.topic_id && !data.short_id) {
-    await db().from("topics").update({ status: "published" }).eq("id", data.topic_id);
+    await must(db().from("topics").update({ status: "published" }).eq("id", data.topic_id), "konuyu yayınlandı işaretleme");
   }
   return NextResponse.json({ ok: true, item: data });
 }

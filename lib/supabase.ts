@@ -12,3 +12,10 @@ export function db(): SupabaseClient {
   client = createClient(url, key, { auth: { persistSession: false } });
   return client;
 }
+
+/** Yazma sonucunu kontrol eder: hata varsa yutmak yerine bağlamıyla fırlatır (sessiz hata olmasın). */
+export async function must<T extends { error: { message: string } | null }>(op: PromiseLike<T>, what: string): Promise<T> {
+  const res = await op;
+  if (res.error) throw new Error(`DB ${what}: ${res.error.message}`);
+  return res;
+}

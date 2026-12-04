@@ -6,7 +6,8 @@ import { getVoiceProfile } from "@/lib/voice";
 export const dynamic = "force-dynamic";
 
 // Senaryo çalışma alanı: senaryo + ses kayıtları + shorts + render işleri + yayın kuyruğu
-export async function GET(_req: Request, { params }: { params: { id: string } }) {
+export async function GET(_req: Request, { params: p }: { params: Promise<{ id: string }> }) {
+  const params = await p;
   const script = await db().from("scripts").select("*").eq("id", params.id).single();
   if (script.error) return fail("Senaryo bulunamadı", 404);
 
