@@ -426,8 +426,11 @@ async function buildReference(dir) {
   inputs.forEach((f) => args.push("-i", f));
   await ffmpeg([...args,
     "-filter_complex", `${inputs.map((_, i) => `[${i}:a]`).join("")}concat=n=${inputs.length}:v=0:a=1,` +
-      "silenceremove=start_periods=1:start_threshold=-45dB:stop_periods=-1:stop_duration=0.6:stop_threshold=-45dB," +
-      "highpass=f=70,loudnorm=I=-18:TP=-2,atrim=0:20",
+      // Oda uğultusu/hışırtı referansa girerse model onu da kopyalar: önce gürültü temizle,
+      // sonra konuşma aralarındaki boşlukları at (eşik temizlenmiş sese göre)
+      "highpass=f=80,lowpass=f=11000,afftdn=nr=14:nf=-42:tn=1," +
+      "silenceremove=start_periods=1:start_threshold=-40dB:stop_periods=-1:stop_duration=0.4:stop_threshold=-40dB," +
+      "loudnorm=I=-18:TP=-2,atrim=0:20",
     "-ac", "1", "-ar", "24000", ref]);
   return ref;
 }

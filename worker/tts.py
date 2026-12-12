@@ -78,6 +78,33 @@ def split_text(text: str) -> list[str]:
     return [c for c in chunks if re.search(r"\w", c)]
 
 
+def trim_artifacts(wav: "torch.Tensor", sr: int) -> "torch.Tensor":
+    """Chatterbox bazen konuşma bittikten sonra kısa bir hışırtı/nefes kuyruğu üretir (ve nadiren başta).
+    Enerjiye göre konuşmanın başı ve sonu bulunur; ötesi kesilir, tıklama olmasın diye yumuşak geçiş yapılır."""
+    x = wav.squeeze(0)
+    n = x.shape[0]
+    frame, hop = int(sr * 0.02), int(sr * 0.01)
+    if n < frame * 4:
+        return wav
+    frames = x.unfold(0, frame, hop)
+    rms = frames.pow(2).mean(dim=1).sqrt()
+    speech = torch.quantile(rms, 0.9).item()
+    if speech <= 1e-5:
+        return wav
+    active = (rms > speech * 0.12).nonzero().flatten()   # konuşmanın ~18 dB altı = hışırtı/gürültü
+    if active.numel() == 0:
+        return wav
+    start = max(0, int(active[0]) * hop - int(sr * 0.04))
+    end = min(n, int(active[-1]) * hop + frame + int(sr * 0.12))
+    y = x[start:end].clone()
+    fin, fout = min(int(sr * 0.01), y.shape[0] // 4), min(int(sr * 0.06), y.shape[0] // 4)
+    if fin > 0:
+        y[:fin] *= torch.linspace(0, 1, fin)
+    if fout > 0:
+        y[-fout:] *= torch.linspace(1, 0, fout)
+    return y.unsqueeze(0)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ref", required=True)
@@ -113,7 +140,7 @@ def main():
                 cfg_weight=0.4,     # biraz daha sakin tempo
                 temperature=0.7,
             )
-            pieces.append(wav.cpu())
+            pieces.append(trim_artifacts(wav.cpu(), model.sr))
             pieces.append(pause)
         audio = torch.cat(pieces, dim=1)
         path = os.path.join(args.out, f"{job['id']}.wav")
