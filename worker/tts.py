@@ -44,6 +44,7 @@ NUMBA_CACHE = os.environ.get("NUMBA_CACHE_DIR") or os.path.join(
     os.path.dirname(os.path.abspath(__file__)), ".numba-cache")
 os.environ["NUMBA_CACHE_DIR"] = NUMBA_CACHE
 
+from tr_numbers import normalize_tr  # noqa: E402
 import torch  # noqa: E402
 import soundfile as sf  # noqa: E402
 
@@ -98,7 +99,8 @@ def main():
     pause = torch.zeros(1, int(model.sr * 0.28))  # cümle arası kısa nefes
 
     for job in jobs:
-        chunks = split_text(job["text"])
+        # rakamları okunuşa çevir (model "2026", "%15", "9." okuyamıyor)
+        chunks = split_text(normalize_tr(job["text"]))
         if not chunks:
             continue
         t1 = time.time()
