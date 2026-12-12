@@ -85,10 +85,11 @@ export async function advanceOnce(): Promise<StepResult> {
   const chIds = channels.map((c) => c.id);
   const chName = (id: string) => channels.find((c) => c.id === id)?.name ?? "";
 
-  const topicsIn = async (status: string) => {
+  // Senaryolu konularda en yeni önce: günlük video kotası güncel konuya gitsin (haber/spor eskiyor)
+  const topicsIn = async (status: string, newestFirst = false) => {
     const { data } = await db().from("topics").select("id, channel_id, title, notes, auto_errors, status")
       .in("channel_id", chIds).eq("status", status).lt("auto_errors", MAX_AUTO_ERRORS)
-      .order("approved_at", { ascending: true, nullsFirst: false }).limit(5);
+      .order("approved_at", { ascending: !newestFirst, nullsFirst: false }).limit(newestFirst ? 20 : 5);
     return data ?? [];
   };
 
@@ -99,7 +100,7 @@ export async function advanceOnce(): Promise<StepResult> {
   }
 
   /* 1) Senaryosu yazılmış konuyu paket haline getir */
-  for (const t of await topicsIn("scripted")) {
+  for (const t of await topicsIn("scripted", true)) {
     const s = await latestScript(t.id);
     const ch = chName(t.channel_id);
     if (!s) {
@@ -123,7 +124,8 @@ export async function advanceOnce(): Promise<StepResult> {
     const { data: shorts } = await db().from("shorts").select("id, seo").eq("script_id", s.id).order("created_at");
     if (!shorts?.length) {
       return onTopic(t.id, ch, "Shorts yazılıyor", async () => {
-        const r = await stepShorts(s.id, 3);
+        const perVideo = Number((ch_?.settings as Record<string, unknown> | undefined)?.shorts_per_video ?? 1);
+        const r = await stepShorts(s.id, Math.max(1, Math.min(perVideo, 5)));
         return `${r.shorts?.length ?? 0} short`;
       });
     }
@@ -153,7 +155,7 @@ export async function advanceOnce(): Promise<StepResult> {
       return { idle: false, action: "Riskli konu elendi", topic_id: t.id, channel: ch };
     }
     // Risk tamam → (ses profili varsa) senin sesinle seslendir → videoları render et → hazır
-    const media = await advanceMedia(t, s, ch, risk);
+    const media = await advanceMedia(t, s, ch, risk, ch_);
     if (media === "wait") continue;      // worker'da iş sürüyor, diğer konulara geç
     return media;
   }
@@ -235,7 +237,8 @@ async function advanceMedia(
   t: { id: string; title: string },
   s: FullScript,
   ch: string,
-  risk: { risk_level?: string; summary?: string }
+  risk: { risk_level?: string; summary?: string },
+  channel?: Channel
 ): Promise<StepResult | "wait"> {
   const setReady = async (note: string) => {
     await must(db().from("topics").update({ status: "ready", notes: note.slice(0, 1000) }).eq("id", t.id), "konuyu hazır işaretleme");
@@ -271,6 +274,12 @@ async function advanceMedia(
       await setReady(`⚠ Otomatik seslendirme başarısız (${(vj.error ?? "").slice(0, 200)}). Metinler hazır, sesi panelden kaydedebilirsin.`);
       return { idle: false, action: "Seslendirme başarısız → elle kayda bırakıldı", topic_id: t.id, channel: ch };
     }
+    // Günlük video kotası: bu kanaldan bugün başka senaryo seslendirmeye girdiyse sıradaki güne kalsın
+    const quota = Number((channel?.settings as Record<string, unknown> | undefined)?.daily_videos ?? 1);
+    const { data: todays } = await db().from("render_jobs").select("script_id, scripts!inner(channel_id)")
+      .eq("kind", "voice").gte("created_at", istanbulDayStart().toISOString())
+      .eq("scripts.channel_id", channel?.id ?? "").neq("script_id", s.id);
+    if (channel && new Set((todays ?? []).map((x) => x.script_id)).size >= quota) return "wait";
     await announce(`[${ch}] Seslendirme kuyruğa ekleniyor`);
     await enqueueVoice(s.id);
     return { idle: false, action: "Senin sesinle seslendirme kuyruğa eklendi", detail: t.title, topic_id: t.id, channel: ch };

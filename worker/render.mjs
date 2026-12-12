@@ -76,78 +76,133 @@ async function fetchFile(url, dest) {
   return dest;
 }
 
-/* ───────────── stok video (Pexels) ───────────── */
+/* ───────────── stok video (Pexels / Pixabay) ─────────────
+ * Her sorgu için birkaç aday alınır ve puanlanır: sorgu kelimelerinin etiket/URL'de geçmesi (ilgi),
+ * çözünürlük (HD tercih), yön uyumu, popülerlik (beğeni/indirme → genelde daha estetik çekim) ve süre.
+ * Aynı klip videoda ikinci kez kullanılmaz; sorgu başına en fazla 2 klip alınır (çeşitlilik). */
 
 const usedVideoIds = new Set();
+const STOP = new Set(["the", "a", "an", "of", "in", "on", "and", "with", "at", "to", "for", "slow", "motion", "close", "up", "shot", "view"]);
+const words = (q) => q.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2 && !STOP.has(w));
 
-async function pexelsClips(queries, orientation, want, dir) {
+function relevance(queryWords, text) {
+  if (!queryWords.length) return 0;
+  const t = text.toLowerCase();
+  return queryWords.filter((w) => t.includes(w)).length / queryWords.length; // 0..1
+}
+
+function scoreClip({ rel, width, height, orientation, popularity, duration }) {
+  const portrait = height > width;
+  const wantPortrait = orientation === "portrait";
+  const res = Math.min(Math.max(width, height), 1920) / 1920;               // 0..1
+  const orient = portrait === wantPortrait ? 1 : wantPortrait ? 0.35 : 0.6;   // dikeyde yatay klip kırpılır
+  const pop = Math.min(Math.log10(1 + popularity) / 4, 1);                   // 0..1
+  const dur = duration >= 6 ? 1 : duration >= 4 ? 0.6 : 0.2;
+  return rel * 3 + res * 1.2 + orient * 1.5 + pop * 1 + dur * 0.5;
+}
+
+async function pexelsCandidates(q, orientation) {
   if (!PEXELS) return [];
-  const files = [];
-  for (const q of queries) {
-    if (files.length >= want) break;
-    const u = `https://api.pexels.com/videos/search?${new URLSearchParams({
-      query: q, orientation, size: "medium", per_page: "8",
-    })}`;
-    const r = await fetch(u, { headers: { Authorization: PEXELS } });
-    if (!r.ok) { log("pexels", r.status, q); continue; }
-    const { videos = [] } = await r.json();
-    for (const v of videos) {
-      if (files.length >= want) break;
-      if (usedVideoIds.has(v.id) || v.duration < 3) continue;
-      const target = orientation === "portrait" ? 1080 : 1920;
-      const cands = (v.video_files || [])
-        .filter((f) => f.file_type === "video/mp4" && f.width && f.height)
-        .sort((a, b) =>
-          Math.abs((orientation === "portrait" ? a.width : a.width) - target) -
-          Math.abs((orientation === "portrait" ? b.width : b.width) - target));
-      if (!cands[0]) continue;
-      usedVideoIds.add(v.id);
-      const dest = path.join(dir, `px-${v.id}.mp4`);
-      try { await fetchFile(cands[0].link, dest); files.push({ file: dest, dur: v.duration }); }
-      catch (e) { log("pexels indirme", e.message); }
-      if (files.length >= 1) break; // her sorgudan 1 klip → çeşitlilik
-    }
-  }
-  return files;
+  const u = `https://api.pexels.com/videos/search?${new URLSearchParams({ query: q, orientation, size: "medium", per_page: "15" })}`;
+  const r = await fetch(u, { headers: { Authorization: PEXELS } });
+  if (!r.ok) { log("pexels", r.status, q); return []; }
+  const { videos = [] } = await r.json();
+  const qw = words(q);
+  const target = orientation === "portrait" ? 1080 : 1920;
+  return videos.map((v, rank) => {
+    const files = (v.video_files || []).filter((f) => f.file_type === "video/mp4" && f.width && f.height);
+    // hedefe en yakın ama hedeften küçük olmayan dosyayı tercih et (4K indirme yükünden kaçın)
+    files.sort((a, b) => {
+      const da = Math.abs(Math.max(a.width, a.height) - target), db_ = Math.abs(Math.max(b.width, b.height) - target);
+      return da - db_;
+    });
+    const f = files[0];
+    if (!f) return null;
+    return {
+      id: `px-${v.id}`, url: f.link, width: f.width, height: f.height, duration: v.duration || 0,
+      // Pexels etiket vermez; sayfa adresindeki slug ilgiyi gösterir, sıralama da ilgiyle gelir
+      rel: Math.max(relevance(qw, v.url || ""), 1 - rank / 15 * 0.6),
+      popularity: 0,
+    };
+  }).filter(Boolean);
 }
 
-/* Pixabay (Pexels anahtarı yoksa): ücretsiz, kaynak belirtilmesi isteniyor — açıklamaya eklenir */
-async function pixabayClips(queries, orientation, want, dir) {
+async function pixabayCandidates(q, orientation) {
   if (!PIXABAY) return [];
+  const u = `https://pixabay.com/api/videos/?${new URLSearchParams({
+    key: PIXABAY, q: q.slice(0, 100), video_type: "film", safesearch: "true", per_page: "20", order: "popular",
+  })}`;
+  const r = await fetch(u);
+  if (!r.ok) { log("pixabay", r.status, q); return []; }
+  const { hits = [] } = await r.json();
+  const qw = words(q);
+  const want = orientation === "portrait" ? 1080 : 1920;
+  return hits.map((v) => {
+    const opts = [v.videos?.large, v.videos?.medium, v.videos?.small].filter((x) => x?.url && x.width);
+    // yatayda 1920'ye en yakın, dikeyde 1080 genişliğe yetecek en küçük dosya
+    opts.sort((a, b) => Math.abs(Math.max(a.width, a.height) - want) - Math.abs(Math.max(b.width, b.height) - want));
+    const f = opts[0];
+    if (!f) return null;
+    return {
+      id: `pb-${v.id}`, url: f.url, width: f.width, height: f.height, duration: v.duration || 0,
+      rel: relevance(qw, `${v.tags || ""} ${v.pageURL || ""}`),
+      popularity: (v.likes || 0) * 10 + (v.downloads || 0),
+      credit: v.user,
+    };
+  }).filter(Boolean);
+}
+
+/** Sorgu sırasını koruyarak her sorgudan en iyi 1-2 klibi indirir. */
+async function stockClips(queries, orientation, want, dir) {
   const files = [];
+  const perQuery = queries.length >= want ? 1 : 2;
   for (const q of queries) {
     if (files.length >= want) break;
-    const u = `https://pixabay.com/api/videos/?${new URLSearchParams({
-      key: PIXABAY, q: q.slice(0, 100), video_type: "film", safesearch: "true", per_page: "10",
-    })}`;
-    const r = await fetch(u);
-    if (!r.ok) { log("pixabay", r.status, q); continue; }
-    const { hits = [] } = await r.json();
-    // dikeyde önce dikey klipler, yoksa yataydan ortası kırpılır
-    const sorted = orientation === "portrait"
-      ? [...hits].sort((a, b) => (b.videos?.medium?.height > b.videos?.medium?.width) - (a.videos?.medium?.height > a.videos?.medium?.width))
-      : hits;
-    for (const v of sorted) {
-      if (files.length >= want) break;
-      if (usedVideoIds.has(`pb-${v.id}`) || (v.duration ?? 0) < 3) continue;
-      const f = [v.videos?.medium, v.videos?.small, v.videos?.large].find((x) => x?.url);
-      if (!f) continue;
-      usedVideoIds.add(`pb-${v.id}`);
-      const dest = path.join(dir, `pb-${v.id}.mp4`);
-      try { await fetchFile(f.url, dest); files.push({ file: dest, dur: v.duration || 8 }); }
-      catch (e) { log("pixabay indirme", e.message); }
-      break; // her sorgudan 1 klip → çeşitlilik
+    let cands = [];
+    try {
+      cands = PEXELS ? await pexelsCandidates(q, orientation) : [];
+      if (!cands.length) cands = await pixabayCandidates(q, orientation);
+    } catch (e) { log("stok arama", q, e.message); continue; }
+    const ranked = cands
+      .filter((c) => !usedVideoIds.has(c.id) && c.duration >= 3)
+      .map((c) => ({ ...c, score: scoreClip({ ...c, orientation }) }))
+      .filter((c) => c.rel > 0 || cands.length <= 3)   // hiçbir kelimesi tutmayan klibi alma
+      .sort((a, b) => b.score - a.score);
+    let took = 0;
+    for (const c of ranked) {
+      if (took >= perQuery || files.length >= want) break;
+      const dest = path.join(dir, `${c.id}.mp4`);
+      try {
+        await fetchFile(c.url, dest);
+        usedVideoIds.add(c.id);
+        files.push({ file: dest, dur: c.duration });
+        took++;
+      } catch (e) { log("stok indirme", e.message); }
     }
+  }
+  if (!files.length && !(stockClips._retry)) {
+    // hiçbir aday ilgili bulunmadıysa ilgi filtresi olmadan bir kez daha dene (düz renk ekran yerine)
+    stockClips._retry = true;
+    try { return await stockClipsLoose(queries, orientation, want, dir); } finally { stockClips._retry = false; }
   }
   return files;
 }
 
-async function stockClips(queries, orientation, want, dir) {
-  if (PEXELS) {
-    const c = await pexelsClips(queries, orientation, want, dir);
-    if (c.length) return c;
+async function stockClipsLoose(queries, orientation, want, dir) {
+  const files = [];
+  for (const q of queries) {
+    if (files.length >= want) break;
+    let cands = [];
+    try { cands = PEXELS ? await pexelsCandidates(q, orientation) : await pixabayCandidates(q, orientation); }
+    catch { continue; }
+    const c = cands.filter((x) => !usedVideoIds.has(x.id) && x.duration >= 3)
+      .sort((a, b) => scoreClip({ ...b, orientation }) - scoreClip({ ...a, orientation }))[0];
+    if (!c) continue;
+    const dest = path.join(dir, `${c.id}.mp4`);
+    try { await fetchFile(c.url, dest); usedVideoIds.add(c.id); files.push({ file: dest, dur: c.duration }); }
+    catch (e) { log("stok indirme", e.message); }
   }
-  return pixabayClips(queries, orientation, want, dir);
+  return files;
 }
 
 /* ───────────── altyazı (ASS) ───────────── */
@@ -209,15 +264,20 @@ async function buildSegmentVideo(seg, { w, h, orientation, dir, i }) {
   const out = path.join(dir, `seg-${i}.mp4`);
   const shotLen = orientation === "portrait" ? 3.5 : 5;
   const nShots = Math.max(1, Math.ceil(seg.dur / shotLen));
-  const clips = await stockClips(seg.queries, orientation, Math.min(nShots, 6), dir);
+  const clips = await stockClips(seg.queries, orientation, Math.min(nShots, 10), dir);
 
   const shots = [];
   if (clips.length) {
+    // Klip sayısı azsa çekimleri uzat: aynı klip en fazla 2 kez (farklı bölümünden) görünür
+    const maxShots = clips.length * 2;
+    const len0 = Math.max(shotLen, Math.min(9, seg.dur / Math.max(1, Math.min(nShots, maxShots))));
     let remaining = seg.dur, k = 0;
     while (remaining > 0.05) {
       const c = clips[k % clips.length];
-      const len = Math.min(shotLen, remaining);
-      const startAt = Math.max(0, Math.min(c.dur - len - 0.2, (k * 1.7) % Math.max(1, c.dur - len)));
+      const pass = Math.floor(k / clips.length);          // 0: ilk kullanım, 1: ikinci (klibin ortasından)
+      const len = Math.min(len0, remaining, Math.max(1.5, c.dur - 0.3));
+      const base = pass === 0 ? 0.3 : c.dur / 2;
+      const startAt = Math.max(0, Math.min(c.dur - len - 0.2, base + (pass > 1 ? (k * 1.7) % Math.max(1, c.dur - len) : 0)));
       const shot = path.join(dir, `shot-${i}-${k}.mp4`);
       // yavaş zoom (Ken Burns) ile hareket
       await ffmpeg(["-ss", startAt.toFixed(2), "-t", len.toFixed(3), "-i", c.file, "-an",
@@ -607,8 +667,14 @@ async function main() {
   if (!process.argv.includes("--loop")) return runOnce();
   const every = Number(process.env.WORKER_INTERVAL_SEC || 120) * 1000;
   log(`worker sürekli modda; ${every / 1000} sn'de bir kuyruğa bakılacak. Kapatmak için pencereyi kapat.`);
+  // Kod güncellenince (render.mjs) kendini kapat: çalıştırıcı (calistir.ps1) 30 sn sonra yeni sürümle açar
+  const self = fileURLToPath(import.meta.url);
+  const startedMtime = (await stat(self)).mtimeMs;
   for (;;) {
     try { await runOnce(); } catch (e) { log("tur hatası:", e.message); }
+    try {
+      if ((await stat(self)).mtimeMs !== startedMtime) { log("worker kodu güncellendi, yeniden başlatılıyor"); process.exit(0); }
+    } catch { /* dosya okunamadıysa devam */ }
     await sleep(every);
   }
 }
