@@ -13,8 +13,32 @@ import re
 import sys
 import time
 
-import torch
-import soundfile as sf
+
+def _ensure_pkg_resources() -> None:
+    """resemble-perth (Chatterbox filigranı) `from pkg_resources import resource_filename` yapar.
+    uv ile kurulan ortamda setuptools yoksa bu import düşer, perth.PerthImplicitWatermarker None
+    olur ve model 'NoneType object is not callable' ile açılmaz. Gerekirse küçük bir yedek modül koy."""
+    try:
+        import pkg_resources  # noqa: F401
+        return
+    except ImportError:
+        pass
+    import importlib
+    import types
+
+    def resource_filename(package: str, resource: str) -> str:
+        mod = sys.modules.get(package) or importlib.import_module(package)
+        return os.path.join(os.path.dirname(mod.__file__), *resource.split("/"))
+
+    shim = types.ModuleType("pkg_resources")
+    shim.resource_filename = resource_filename
+    sys.modules["pkg_resources"] = shim
+
+
+_ensure_pkg_resources()
+
+import torch  # noqa: E402
+import soundfile as sf  # noqa: E402
 
 MAX_CHARS = 260  # tek üretim ~40 sn ile sınırlı; cümle grupları bu boyda tutulur
 
