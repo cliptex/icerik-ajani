@@ -7,11 +7,19 @@ export const dynamic = "force-dynamic";
 // Kurulum durumu (değerleri değil, varlığını döner)
 export async function GET() {
   const env = (k: string) => Boolean(process.env[k]);
-  const [{ data: yt }, { data: hb }, profile] = await Promise.all([
+  const [{ data: yt }, { data: hb }, profile, { data: busy }] = await Promise.all([
     db().from("youtube_accounts").select("channel_id, youtube_title"),
     db().from("app_settings").select("value").eq("key", "worker_heartbeat").maybeSingle(),
     getVoiceProfile(),
+    // Worker uzun bir işteyken (seslendirme 1 saati bulabilir) heartbeat yazmaz;
+    // son 2 saatte alınmış ve süren bir iş varsa worker canlı sayılır.
+    db().from("render_jobs").select("updated_at").eq("status", "rendering")
+      .gt("updated_at", new Date(Date.now() - 2 * 3600e3).toISOString())
+      .order("updated_at", { ascending: false }).limit(1).maybeSingle(),
   ]);
+  type Heartbeat = { at?: string; pexels?: boolean; busy?: boolean };
+  const beat = (hb?.value as Heartbeat | null) ?? null;
+  const worker: Heartbeat | null = busy ? { ...(beat ?? {}), at: new Date().toISOString(), busy: true } : beat;
   return NextResponse.json({
     ok: true,
     env: {
@@ -28,7 +36,7 @@ export async function GET() {
       worker_dispatch: env("GITHUB_DISPATCH_TOKEN") && env("GITHUB_REPO"),
     },
     voice_profile: Boolean(profile),
-    worker: (hb?.value as { at?: string; pexels?: boolean } | null) ?? null,
+    worker,
     youtube: yt ?? [],
   });
 }
