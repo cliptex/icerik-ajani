@@ -1,0 +1,20 @@
+﻿# İçerik Ajanı — worker'ı çalıştırır (kuyruğa 2 dk'da bir bakar). Pencereyi kapatınca durur.
+$Root = Split-Path -Parent $PSScriptRoot
+$Node = Join-Path $Root "tools\node\node.exe"
+$env:Path = "$(Join-Path $Root 'tools\node');$env:Path"
+$Host.UI.RawUI.WindowTitle = "Icerik Ajani Worker"
+Set-Location $Root
+if (-not (Test-Path (Join-Path $Root ".env"))) {
+  Write-Host "Önce kurulum.cmd çalıştırılmalı (.env yok)." -ForegroundColor Red
+  Read-Host "Enter"; exit 1
+}
+# Uyku modu worker'ı durdurur: çalışırken bilgisayarın uyumasını engelle (yalnızca bu pencere açıkken)
+Add-Type -Namespace W -Name P -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);' -ErrorAction SilentlyContinue
+[W.P]::SetThreadExecutionState(0x80000001) | Out-Null   # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
+Write-Host "İçerik Ajanı Worker çalışıyor. Seslendirme ve video işleri otomatik yapılır." -ForegroundColor Green
+Write-Host "Günlük: $(Join-Path $Root 'worker.log')`n"
+while ($true) {
+  & $Node --env-file="$(Join-Path $Root '.env')" (Join-Path $Root "render.mjs") --loop 2>&1 | Tee-Object -FilePath (Join-Path $Root "worker.log") -Append
+  Write-Host "Worker durdu; 30 sn sonra yeniden başlatılıyor..." -ForegroundColor Yellow
+  Start-Sleep -Seconds 30
+}

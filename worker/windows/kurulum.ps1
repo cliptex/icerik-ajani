@@ -1,0 +1,151 @@
+﻿# İçerik Ajanı — Windows worker kurulumu (yönetici izni gerekmez)
+# Kurar: Node.js (taşınabilir), ffmpeg (taşınabilir), uv + Python 3.11, ses modeli paketleri.
+# Çalıştırma: worker\windows klasöründe "kurulum.cmd" dosyasına çift tıkla.
+
+$ErrorActionPreference = "Stop"
+$ProgressPreference = "SilentlyContinue"   # indirmeleri hızlandırır
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+
+$Root  = Split-Path -Parent $PSScriptRoot          # worker klasörü
+$Tools = Join-Path $Root "tools"
+New-Item -ItemType Directory -Force $Tools | Out-Null
+$Log = Join-Path $Root "kurulum.log"
+Start-Transcript -Path $Log -Append | Out-Null
+
+function Step($m) { Write-Host "`n==> $m" -ForegroundColor Cyan }
+function Ok($m)   { Write-Host "    ✓ $m" -ForegroundColor Green }
+
+try {
+  # ── 1) Node.js (taşınabilir) ─────────────────────────────────────────
+  Step "Node.js"
+  $NodeDir = Join-Path $Tools "node"
+  if (-not (Test-Path (Join-Path $NodeDir "node.exe"))) {
+    $lts = (Invoke-RestMethod "https://nodejs.org/dist/index.json") | Where-Object { $_.lts -and [int]($_.version.TrimStart("v").Split(".")[0]) -ge 22 } | Select-Object -First 1
+    $name = "node-$($lts.version)-win-x64"
+    $zip = Join-Path $env:TEMP "$name.zip"
+    Write-Host "    indiriliyor: $name"
+    Invoke-WebRequest "https://nodejs.org/dist/$($lts.version)/$name.zip" -OutFile $zip
+    Expand-Archive $zip -DestinationPath $Tools -Force
+    if (Test-Path $NodeDir) { Remove-Item $NodeDir -Recurse -Force }
+    Rename-Item (Join-Path $Tools $name) "node"
+    Remove-Item $zip -Force
+  }
+  $env:Path = "$NodeDir;$env:Path"
+  Ok ("node " + (& (Join-Path $NodeDir "node.exe") --version))
+
+  # ── 2) ffmpeg (taşınabilir, gyan.dev essentials: libass + freetype dahil) ─
+  Step "ffmpeg"
+  $FfDir = Join-Path $Tools "ffmpeg"
+  $FfExe = Join-Path $FfDir "bin\ffmpeg.exe"
+  if (-not (Test-Path $FfExe)) {
+    $zip = Join-Path $env:TEMP "ffmpeg-essentials.zip"
+    Write-Host "    indiriliyor (~100 MB)"
+    Invoke-WebRequest "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $zip
+    $tmp = Join-Path $env:TEMP "ffmpeg-extract"
+    if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
+    Expand-Archive $zip -DestinationPath $tmp -Force
+    $inner = Get-ChildItem $tmp -Directory | Select-Object -First 1
+    if (Test-Path $FfDir) { Remove-Item $FfDir -Recurse -Force }
+    Move-Item $inner.FullName $FfDir
+    Remove-Item $zip, $tmp -Recurse -Force -ErrorAction SilentlyContinue
+  }
+  Ok ((& $FfExe -hide_banner -version | Select-Object -First 1))
+
+  # ── 3) uv + Python 3.11 + ses modeli paketleri ──────────────────────
+  Step "Python ortamı (uv)"
+  $Uv = (Get-Command uv -ErrorAction SilentlyContinue).Source
+  if (-not $Uv) {
+    $Uv = Join-Path $env:USERPROFILE ".local\bin\uv.exe"
+    if (-not (Test-Path $Uv)) {
+      Write-Host "    uv kuruluyor"
+      powershell -NoProfile -ExecutionPolicy Bypass -Command "irm https://astral.sh/uv/install.ps1 | iex" | Out-Host
+    }
+  }
+  if (-not (Test-Path $Uv)) { throw "uv kurulamadı" }
+  $Venv = Join-Path $Root ".venv"
+  $Py = Join-Path $Venv "Scripts\python.exe"
+  if (-not (Test-Path $Py)) { & $Uv venv $Venv --python 3.11 | Out-Host }
+  Write-Host "    ses modeli paketleri kuruluyor (~1.5 GB, ilk seferde 5-15 dk sürebilir)"
+  & $Uv pip install --python $Py -r (Join-Path $Root "requirements-windows.txt") | Out-Host
+  if ($LASTEXITCODE -ne 0) { throw "Python paketleri kurulamadı" }
+  & $Py -c "import torch, soundfile, chatterbox; print('torch', torch.__version__)"
+  if ($LASTEXITCODE -ne 0) { throw "Python paket doğrulaması başarısız" }
+  Ok "Python paketleri hazır"
+
+  # ── 4) Node paketleri ────────────────────────────────────────────────
+  Step "Node paketleri"
+  Push-Location $Root
+  & (Join-Path $NodeDir "npm.cmd") ci --no-audit --no-fund | Out-Host
+  Pop-Location
+  if ($LASTEXITCODE -ne 0) { throw "npm ci başarısız" }
+  Ok "Node paketleri hazır"
+
+  # ── 5) Ayar dosyası (.env) ───────────────────────────────────────────
+  Step "Ayarlar (.env)"
+  $EnvFile = Join-Path $Root ".env"
+  $SupaUrl = "https://wsglbvjoftqihksnpxti.supabase.co"
+  $existing = @{}
+  if (Test-Path $EnvFile) {
+    Get-Content $EnvFile | ForEach-Object { if ($_ -match "^\s*([A-Z_]+)=(.*)$") { $existing[$Matches[1]] = $Matches[2] } }
+  }
+  $Key = $existing["SUPABASE_SERVICE_ROLE_KEY"]
+  while ($true) {
+    if (-not $Key) {
+      Write-Host ""
+      Write-Host "    Supabase secret key gerekli (Vercel'e girdiğin sb_secret_... anahtarı)." -ForegroundColor Yellow
+      Write-Host "    Bulmak için: supabase.com/dashboard → icerik-ajani → Project Settings → API Keys → Secret keys"
+      $sec = Read-Host "    Anahtarı yapıştır (yazdığın görünmez) ve Enter'a bas" -AsSecureString
+      $Key = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)).Trim()
+    }
+    try {
+      Invoke-RestMethod "$SupaUrl/rest/v1/channels?select=id&limit=1" -Headers @{ apikey = $Key } | Out-Null
+      Ok "Supabase anahtarı doğrulandı"
+      break
+    } catch {
+      Write-Host "    ✗ Anahtar çalışmadı, tekrar dene." -ForegroundColor Red
+      $Key = $null
+    }
+  }
+  $Pixabay = $existing["PIXABAY_API_KEY"]
+  if (-not $Pixabay) {
+    $Pixabay = Read-Host "    (Opsiyonel) Pixabay API anahtarı — stok video için; yoksa Enter"
+  }
+  $lines = @(
+    "SUPABASE_URL=$SupaUrl",
+    "SUPABASE_SERVICE_ROLE_KEY=$Key",
+    "PIXABAY_API_KEY=$Pixabay",
+    "FFMPEG=$FfExe",
+    "FFPROBE=$(Join-Path $FfDir 'bin\ffprobe.exe')",
+    "PYTHON=$Py",
+    "HF_HOME=$(Join-Path $Root '.hf')",
+    "MAX_UPLOAD_MB=48",
+    "WORKER_INTERVAL_SEC=120"
+  )
+  [IO.File]::WriteAllLines($EnvFile, $lines)
+  Ok ".env yazıldı"
+
+  # ── 6) Bilgisayar açılınca otomatik başlat ───────────────────────────
+  Step "Otomatik başlatma"
+  $Startup = [Environment]::GetFolderPath("Startup")
+  $Lnk = Join-Path $Startup "Icerik Ajani Worker.lnk"
+  $ws = New-Object -ComObject WScript.Shell
+  $sc = $ws.CreateShortcut($Lnk)
+  $sc.TargetPath = "powershell.exe"
+  $sc.Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Minimized -File `"$(Join-Path $PSScriptRoot 'calistir.ps1')`""
+  $sc.WorkingDirectory = $Root
+  $sc.WindowStyle = 7
+  $sc.Save()
+  Copy-Item $Lnk (Join-Path ([Environment]::GetFolderPath("Desktop")) "Icerik Ajani Worker.lnk") -Force
+  Ok "Başlangıca ve masaüstüne kısayol eklendi"
+
+  Write-Host "`n✅ Kurulum tamam. Worker şimdi başlatılıyor..." -ForegroundColor Green
+  Start-Process powershell.exe -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$(Join-Path $PSScriptRoot 'calistir.ps1')`"" -WorkingDirectory $Root
+}
+catch {
+  Write-Host "`n✗ HATA: $($_.Exception.Message)" -ForegroundColor Red
+  Write-Host "  Ayrıntılar: $Log"
+}
+finally {
+  Stop-Transcript | Out-Null
+  Read-Host "`nKapatmak için Enter'a bas"
+}

@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { mkdtemp, writeFile, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 const sb = process.env.SUPABASE_URL
   ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } })
@@ -20,16 +20,19 @@ const PEXELS = process.env.PEXELS_API_KEY;
 const PIXABAY = process.env.PIXABAY_API_KEY;
 const MAX_MB = Number(process.env.MAX_UPLOAD_MB || 48);
 const TIME_BUDGET_MS = Number(process.env.TIME_BUDGET_MIN || 150) * 60 * 1000;
-const FONT = "DejaVu Sans";
+const IS_WIN = process.platform === "win32";
+// Altyazı (libass) font adı ve drawtext font parametresi — Windows'ta Arial, Linux'ta DejaVu
+const FONT = IS_WIN ? "Arial" : "DejaVu Sans";
+const DRAWFONT = IS_WIN ? "fontfile='C\\:/Windows/Fonts/arialbd.ttf'" : `font='${FONT}'`;
 const started = Date.now();
 
 const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
 
 /* ───────────── yardımcılar ───────────── */
 
-function run(cmd, args, { quiet = true } = {}) {
+function run(cmd, args, { quiet = true, cwd } = {}) {
   return new Promise((resolve, reject) => {
-    const p = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] });
+    const p = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"], cwd });
     let out = "", err = "";
     p.stdout.on("data", (d) => (out += d));
     p.stderr.on("data", (d) => (err += d));
@@ -40,10 +43,15 @@ function run(cmd, args, { quiet = true } = {}) {
     if (!quiet) p.stderr.pipe(process.stderr);
   });
 }
-const ffmpeg = (args) => run("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", ...args]);
+const FFMPEG = process.env.FFMPEG || "ffmpeg";
+const FFPROBE = process.env.FFPROBE || "ffprobe";
+// cwd verilirse filtrelerdeki dosyalar (altyazı, yazı dosyası, concat listesi) çıplak adla verilir:
+// Windows'ta "C:\..." yollarındaki ':' ffmpeg filtre sözdizimini bozar.
+const ffmpeg = (args, cwd) => run(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", ...args], { cwd });
+const B = (p) => path.basename(p);
 
 async function duration(file) {
-  const out = await run("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]);
+  const out = await run(FFPROBE, ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]);
   return Number(out.trim());
 }
 
@@ -224,21 +232,21 @@ async function buildSegmentVideo(seg, { w, h, orientation, dir, i }) {
     await writeFile(tf, seg.heading || "");
     const shot = path.join(dir, `shot-${i}-0.mp4`);
     await ffmpeg(["-f", "lavfi", "-i", `color=c=0x111827:s=${w}x${h}:d=${seg.dur.toFixed(3)}:r=30`,
-      "-vf", `drawtext=font='${FONT}':textfile='${tf}':fontcolor=white:fontsize=${Math.round(h / 14)}:x=(w-text_w)/2:y=(h-text_h)/2,format=yuv420p`,
-      "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", shot]);
+      "-vf", `drawtext=${DRAWFONT}:textfile='${B(tf)}':fontcolor=white:fontsize=${Math.round(h / 14)}:x=(w-text_w)/2:y=(h-text_h)/2,format=yuv420p`,
+      "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", B(shot)], dir);
     shots.push(shot);
   }
 
   const list = path.join(dir, `shots-${i}.txt`);
-  await writeFile(list, shots.map((s) => `file '${s}'`).join("\n"));
+  await writeFile(list, shots.map((s) => `file '${B(s)}'`).join("\n"));
   let draw = "";
   if (seg.onScreen) {
     const tf = path.join(dir, `ost-${i}.txt`);
     await writeFile(tf, seg.onScreen);
-    draw = `,drawtext=font='${FONT}':textfile='${tf}':fontcolor=white:fontsize=${Math.round(h / 16)}:box=1:boxcolor=black@0.55:boxborderw=24:x=(w-text_w)/2:y=h*0.12:enable='between(t,0.3,4.5)'`;
+    draw = `,drawtext=${DRAWFONT}:textfile='${B(tf)}':fontcolor=white:fontsize=${Math.round(h / 16)}:box=1:boxcolor=black@0.55:boxborderw=24:x=(w-text_w)/2:y=h*0.12:enable='between(t,0.3,4.5)'`;
   }
   await ffmpeg(["-f", "concat", "-safe", "0", "-i", list, "-t", seg.dur.toFixed(3),
-    "-vf", `setpts=PTS-STARTPTS${draw},format=yuv420p`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-r", "30", out]);
+    "-vf", `setpts=PTS-STARTPTS${draw},format=yuv420p`, "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-r", "30", out], dir);
   return out;
 }
 
@@ -269,9 +277,9 @@ async function renderVideo(segments, { vertical, dir, thumbText }) {
 
   // 3) birleştir + altyazı + loudnorm, boyut sınırına göre bitrate
   const vlist = path.join(dir, "videos.txt");
-  await writeFile(vlist, segVideos.map((s) => `file '${s}'`).join("\n"));
+  await writeFile(vlist, segVideos.map((s) => `file '${B(s)}'`).join("\n"));
   const alist = path.join(dir, "audios.txt");
-  await writeFile(alist, segments.map((s) => `file '${s.wav}'`).join("\n"));
+  await writeFile(alist, segments.map((s) => `file '${B(s.wav)}'`).join("\n"));
   const ass = path.join(dir, "subs.ass");
   await writeFile(ass, buildAss(segments, { w, h, vertical }));
 
@@ -285,11 +293,11 @@ async function renderVideo(segments, { vertical, dir, thumbText }) {
   const final = path.join(dir, "final.mp4");
   await ffmpeg(["-f", "concat", "-safe", "0", "-i", vlist, "-f", "concat", "-safe", "0", "-i", alist,
     "-map", "0:v", "-map", "1:a",
-    "-vf", `subtitles='${ass}'${scale}`,
+    "-vf", `subtitles='${B(ass)}'${scale}`,
     "-af", "loudnorm=I=-14:TP=-1.5:LRA=11",
     "-c:v", "libx264", "-preset", "medium", "-b:v", `${videoKbps}k`, "-maxrate", `${Math.round(videoKbps * 1.4)}k`,
     "-bufsize", `${videoKbps * 2}k`, "-pix_fmt", "yuv420p",
-    "-c:a", "aac", "-b:a", `${audioKbps}k`, "-movflags", "+faststart", "-shortest", final]);
+    "-c:a", "aac", "-b:a", `${audioKbps}k`, "-movflags", "+faststart", "-shortest", final], dir);
   log(`final: ${(await stat(final)).size / 1e6 | 0} MB, video ${videoKbps}kbps`);
 
   // 4) kapak görseli (ilk bölümün 1. saniyesi + büyük yazı)
@@ -298,8 +306,8 @@ async function renderVideo(segments, { vertical, dir, thumbText }) {
   await writeFile(tt, (thumbText || "").toLocaleUpperCase("tr-TR"));
   await ffmpeg(["-ss", "1", "-i", segVideos[0], "-frames:v", "1",
     "-vf", `scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,eq=contrast=1.15:saturation=1.25,` +
-      (thumbText ? `drawtext=font='${FONT}':textfile='${tt}':fontcolor=yellow:fontsize=110:borderw=8:bordercolor=black:x=60:y=h-text_h-70` : "null"),
-    "-q:v", "2", thumb]);
+      (thumbText ? `drawtext=${DRAWFONT}:textfile='${B(tt)}':fontcolor=yellow:fontsize=110:borderw=8:bordercolor=black:x=60:y=h-text_h-70` : "null"),
+    "-q:v", "2", thumb], dir);
 
   return { final, thumb, total };
 }
@@ -343,7 +351,7 @@ async function renderShort(job, dir) {
 
 /* ───────────── seslendirme (kendi sesinden klon, Chatterbox) ───────────── */
 
-const HERE = path.dirname(new URL(import.meta.url).pathname);
+const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PY = process.env.PYTHON || "python3";
 
 /** Ses profilindeki örneklerden temiz bir referans dosyası hazırlar (sessizlik kırpılmış, ~20 sn). */
@@ -559,7 +567,7 @@ async function publishItem(item) {
 
 /* ───────────── ana döngü ───────────── */
 
-async function main() {
+async function runOnce() {
   // Panelde "worker son çalışma" göstermek için
   await sb.from("app_settings").upsert({
     key: "worker_heartbeat",
@@ -586,10 +594,24 @@ async function main() {
       await publishItem(item);
     }
   }
-  log("bitti");
+  if (!process.argv.includes("--loop")) log("bitti");
 }
 
 export { renderVideo, buildAss };
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** --loop: bilgisayarda sürekli çalış (2 dk'da bir kuyruğa bak). Hata olursa logla ve devam et. */
+async function main() {
+  if (!sb) throw new Error("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY tanımlı değil (.env dosyasını kontrol et)");
+  if (!process.argv.includes("--loop")) return runOnce();
+  const every = Number(process.env.WORKER_INTERVAL_SEC || 120) * 1000;
+  log(`worker sürekli modda; ${every / 1000} sn'de bir kuyruğa bakılacak. Kapatmak için pencereyi kapat.`);
+  for (;;) {
+    try { await runOnce(); } catch (e) { log("tur hatası:", e.message); }
+    await sleep(every);
+  }
+}
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   main().catch((e) => { console.error(e); process.exit(1); });

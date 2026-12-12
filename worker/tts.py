@@ -14,7 +14,7 @@ import sys
 import time
 
 import torch
-import torchaudio as ta
+import soundfile as sf
 
 MAX_CHARS = 260  # tek üretim ~40 sn ile sınırlı; cümle grupları bu boyda tutulur
 
@@ -84,7 +84,8 @@ def main():
             pieces.append(pause)
         audio = torch.cat(pieces, dim=1)
         path = os.path.join(args.out, f"{job['id']}.wav")
-        ta.save(path, audio, model.sr)
+        # soundfile: Windows ve Linux'ta ek ses arka ucu gerektirmeden WAV yazar
+        sf.write(path, audio.squeeze(0).numpy(), model.sr, subtype="PCM_16")
         dur = audio.shape[1] / model.sr
         print(f"[tts] {job['id']}: {len(chunks)} parça, {dur:.1f} sn ses, {time.time() - t1:.0f} sn sürdü", flush=True)
 
