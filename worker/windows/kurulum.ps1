@@ -124,14 +124,21 @@ try {
       Write-Host "    Supabase secret key gerekli (Vercel'e girdiğin sb_secret_... anahtarı)." -ForegroundColor Yellow
       Write-Host "    Bulmak için: supabase.com/dashboard → icerik-ajani → Project Settings → API Keys → Secret keys"
       $sec = Read-Host "    Anahtarı yapıştır (yazdığın görünmez) ve Enter'a bas" -AsSecureString
-      $Key = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)).Trim()
+      $Key = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec))
+      $Key = ($Key -replace '\s', '').Trim('"', "'")   # yapıştırmada gelen boşluk/satır sonu/tırnak
     }
     try {
-      Invoke-RestMethod "$SupaUrl/rest/v1/channels?select=id&limit=1" -Headers @{ apikey = $Key } | Out-Null
+      # Supabase, User-Agent'ı tarayıcıya benzeyen isteklerde sb_secret_ anahtarını reddeder;
+      # PowerShell varsayılanı "Mozilla/5.0 ..." olduğu için açık bir UA gönder.
+      $h = @{ apikey = $Key }
+      if ($Key -like "eyJ*") { $h["Authorization"] = "Bearer $Key" }   # eski service_role (JWT) anahtarı
+      Invoke-RestMethod "$SupaUrl/rest/v1/channels?select=id&limit=1" -Headers $h -UserAgent "icerik-ajani-worker/1.0" | Out-Null
       Ok "Supabase anahtarı doğrulandı"
       break
     } catch {
-      Write-Host "    ✗ Anahtar çalışmadı, tekrar dene." -ForegroundColor Red
+      $code = $null; try { $code = [int]$_.Exception.Response.StatusCode } catch {}
+      $hint = if ($Key -like "sb_publishable_*") { " (bu publishable anahtar; Secret keys bölümündeki sb_secret_ anahtarı lazım)" } elseif ($code) { " (HTTP $code)" } else { " ($($_.Exception.Message))" }
+      Write-Host "    ✗ Anahtar çalışmadı$hint — tekrar dene." -ForegroundColor Red
       $Key = $null
     }
   }
