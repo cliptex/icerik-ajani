@@ -4,6 +4,10 @@ $Node = Join-Path $Root "tools\node\node.exe"
 $env:Path = "$(Join-Path $Root 'tools\node');$env:Path"
 $Host.UI.RawUI.WindowTitle = "Icerik Ajani Worker"
 Set-Location $Root
+# Türkçe karakterli kullanıcı adında %TEMP% kısa yol (ZLEM~1) olur; geçici dosyaları burada tut
+$Tmp = Join-Path $Root "tools\_tmp"
+New-Item -ItemType Directory -Force $Tmp | Out-Null
+$env:TEMP = $Tmp; $env:TMP = $Tmp
 if (-not (Test-Path (Join-Path $Root ".env"))) {
   Write-Host "Önce kurulum.cmd çalıştırılmalı (.env yok)." -ForegroundColor Red
   Read-Host "Enter"; exit 1

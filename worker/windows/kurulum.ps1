@@ -9,6 +9,11 @@ $ProgressPreference = "SilentlyContinue"   # indirmeleri hızlandırır
 $Root  = Split-Path -Parent $PSScriptRoot          # worker klasörü
 $Tools = Join-Path $Root "tools"
 New-Item -ItemType Directory -Force $Tools | Out-Null
+# Kullanıcı adında Türkçe harf olunca %TEMP% kısa yol (C:\Users\ZLEM~1) döner ve PowerShell 5.1
+# onu bulamaz. Geçici dosyaları worker klasörünün içinde tut (uv/pip de bunu kullanır).
+$Tmp = Join-Path $Tools "_tmp"
+New-Item -ItemType Directory -Force $Tmp | Out-Null
+$env:TEMP = $Tmp; $env:TMP = $Tmp
 $Log = Join-Path $Root "kurulum.log"
 Start-Transcript -Path $Log -Append | Out-Null
 
@@ -22,9 +27,11 @@ try {
   if (-not (Test-Path (Join-Path $NodeDir "node.exe"))) {
     $lts = (Invoke-RestMethod "https://nodejs.org/dist/index.json") | Where-Object { $_.lts -and [int]($_.version.TrimStart("v").Split(".")[0]) -ge 22 } | Select-Object -First 1
     $name = "node-$($lts.version)-win-x64"
-    $zip = Join-Path $env:TEMP "$name.zip"
+    $zip = Join-Path $Tmp "$name.zip"
     Write-Host "    indiriliyor: $name"
     Invoke-WebRequest "https://nodejs.org/dist/$($lts.version)/$name.zip" -OutFile $zip
+    $extracted = Join-Path $Tools $name
+    if (Test-Path $extracted) { Remove-Item $extracted -Recurse -Force }
     Expand-Archive $zip -DestinationPath $Tools -Force
     if (Test-Path $NodeDir) { Remove-Item $NodeDir -Recurse -Force }
     Rename-Item (Join-Path $Tools $name) "node"
@@ -38,10 +45,10 @@ try {
   $FfDir = Join-Path $Tools "ffmpeg"
   $FfExe = Join-Path $FfDir "bin\ffmpeg.exe"
   if (-not (Test-Path $FfExe)) {
-    $zip = Join-Path $env:TEMP "ffmpeg-essentials.zip"
+    $zip = Join-Path $Tmp "ffmpeg-essentials.zip"
     Write-Host "    indiriliyor (~100 MB)"
     Invoke-WebRequest "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" -OutFile $zip
-    $tmp = Join-Path $env:TEMP "ffmpeg-extract"
+    $tmp = Join-Path $Tmp "ffmpeg-extract"
     if (Test-Path $tmp) { Remove-Item $tmp -Recurse -Force }
     Expand-Archive $zip -DestinationPath $tmp -Force
     $inner = Get-ChildItem $tmp -Directory | Select-Object -First 1
