@@ -37,6 +37,13 @@ def _ensure_pkg_resources() -> None:
 
 _ensure_pkg_resources()
 
+# numba (librosa üzerinden) derlenmiş fonksiyonları önbelleğe yazar. Varsayılan yer site-packages
+# içindeki __pycache__; bilgisayar aniden kapanınca bu dosyalar sıfır baytla yarım kalıp
+# "UnpicklingError: invalid load key '\x00'" verir. Önbelleği kendi klasörümüzde tut ki bozulursa silebilelim.
+NUMBA_CACHE = os.environ.get("NUMBA_CACHE_DIR") or os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), ".numba-cache")
+os.environ["NUMBA_CACHE_DIR"] = NUMBA_CACHE
+
 import torch  # noqa: E402
 import soundfile as sf  # noqa: E402
 
@@ -116,9 +123,24 @@ def main():
     print(f"[tts] bitti ({time.time() - t0:.0f} sn)", flush=True)
 
 
+def _is_corrupt_cache_error(e: BaseException) -> bool:
+    import pickle
+    import traceback
+    tb = "".join(traceback.format_exception(type(e), e, e.__traceback__))
+    return isinstance(e, (pickle.UnpicklingError, EOFError)) and "numba" in tb
+
+
 if __name__ == "__main__":
     try:
         main()
     except Exception as e:  # Node tarafı stderr'den okur
+        if _is_corrupt_cache_error(e) and not os.environ.get("TTS_CACHE_RETRIED"):
+            # bozuk numba önbelleği: sil ve süreci bir kez temiz başlat
+            import shutil
+            print(f"[tts] bozuk numba önbelleği temizleniyor: {NUMBA_CACHE}", file=sys.stderr, flush=True)
+            shutil.rmtree(NUMBA_CACHE, ignore_errors=True)
+            os.environ["TTS_CACHE_RETRIED"] = "1"
+            import subprocess
+            sys.exit(subprocess.call([sys.executable, *sys.argv]))
         print(f"[tts] HATA: {e}", file=sys.stderr, flush=True)
         raise
