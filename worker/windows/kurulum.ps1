@@ -71,10 +71,32 @@ try {
   if (-not (Test-Path $Uv)) { throw "uv kurulamadı" }
   $Venv = Join-Path $Root ".venv"
   $Py = Join-Path $Venv "Scripts\python.exe"
-  if (-not (Test-Path $Py)) { & $Uv venv $Venv --python 3.11 | Out-Host }
+  # uv önbelleği ve indirmeleri worker klasöründe; hardlink yerine kopya (OneDrive/farklı sürücü sorunlarını önler)
+  $env:UV_CACHE_DIR = Join-Path $Tools "uv-cache"
+  $env:UV_PYTHON_INSTALL_DIR = Join-Path $Tools "python"
+  $env:UV_LINK_MODE = "copy"
+  $env:UV_HTTP_TIMEOUT = "300"
+  $UvLog = Join-Path $Root "uv.log"
+  function RunUv([string[]]$UvArgs) {
+    # Çıktıyı dosyaya al (PowerShell 5.1'de native stderr transcript'e düşmüyor)
+    $q = $UvArgs | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } }
+    $p = Start-Process -FilePath $Uv -ArgumentList $q -NoNewWindow -Wait -PassThru `
+      -RedirectStandardOutput "$UvLog.out" -RedirectStandardError "$UvLog.err"
+    Get-Content "$UvLog.out", "$UvLog.err" -ErrorAction SilentlyContinue | Add-Content $UvLog
+    Get-Content "$UvLog.err" -Tail 15 -ErrorAction SilentlyContinue | Out-Host
+    return $p.ExitCode
+  }
+  if (Test-Path $UvLog) { Remove-Item $UvLog -Force }
+  if (-not (Test-Path $Py)) {
+    if ((RunUv @("venv", $Venv, "--python", "3.11")) -ne 0) { throw "Python 3.11 ortamı kurulamadı (ayrıntı: uv.log)" }
+  }
   Write-Host "    ses modeli paketleri kuruluyor (~1.5 GB, ilk seferde 5-15 dk sürebilir)"
-  & $Uv pip install --python $Py -r (Join-Path $Root "requirements-windows.txt") | Out-Host
-  if ($LASTEXITCODE -ne 0) { throw "Python paketleri kurulamadı" }
+  $ok = $false
+  for ($i = 1; $i -le 3 -and -not $ok; $i++) {
+    if ($i -gt 1) { Write-Host "    tekrar deneniyor ($i/3)..." -ForegroundColor Yellow; Start-Sleep -Seconds 10 }
+    $ok = ((RunUv @("pip", "install", "--python", $Py, "-r", (Join-Path $Root "requirements-windows.txt"))) -eq 0)
+  }
+  if (-not $ok) { throw "Python paketleri kurulamadı (ayrıntı: uv.log)" }
   & $Py -c "import torch, soundfile, chatterbox; print('torch', torch.__version__)"
   if ($LASTEXITCODE -ne 0) { throw "Python paket doğrulaması başarısız" }
   Ok "Python paketleri hazır"
