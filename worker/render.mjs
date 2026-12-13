@@ -8,7 +8,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { spawn } from "node:child_process";
 import { mkdtemp, writeFile, readFile, rm, stat, appendFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { tmpdir, cpus } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -52,7 +52,14 @@ const FFMPEG = process.env.FFMPEG || "ffmpeg";
 const FFPROBE = process.env.FFPROBE || "ffprobe";
 // cwd verilirse filtrelerdeki dosyalar (altyazı, yazı dosyası, concat listesi) çıplak adla verilir:
 // Windows'ta "C:\..." yollarındaki ':' ffmpeg filtre sözdizimini bozar.
-const ffmpeg = (args, cwd) => run(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", ...args], { cwd });
+// Dizüstü ısınmasın: tüm ağır işler sınırlı iş parçacığıyla (WORKER_THREADS, varsayılan çekirdeklerin 1/4'ü, en az 2)
+const THREADS = String(Number(process.env.WORKER_THREADS) || Math.max(2, Math.floor(cpus().length / 4)));
+const ffmpeg = (args, cwd) => {
+  // -threads çıkış dosyası seçeneğidir: son argümanın (çıkış yolu) hemen önüne koy
+  const a = [...args];
+  a.splice(a.length - 1, 0, "-threads", THREADS);
+  return run(FFMPEG, ["-hide_banner", "-loglevel", "error", "-y", "-filter_threads", THREADS, ...a], { cwd });
+};
 const B = (p) => path.basename(p);
 
 async function duration(file) {
@@ -455,7 +462,10 @@ async function runTts(ref, items, dir) {
   await new Promise((resolve, reject) => {
     const p = spawn(PY, [path.join(HERE, "tts.py"), "--ref", ref, "--jobs", jobsFile, "--out", outDir, "--lang", "tr"],
       { stdio: ["ignore", "inherit", "pipe"],
-        env: { ...process.env, TQDM_DISABLE: "1", HF_HUB_DISABLE_PROGRESS_BARS: "1", PYTHONIOENCODING: "utf-8" } });
+        env: { ...process.env, TQDM_DISABLE: "1", HF_HUB_DISABLE_PROGRESS_BARS: "1", PYTHONIOENCODING: "utf-8",
+          // torch.set_num_threads tek başına yetmiyor: OpenMP/MKL/OpenBLAS/numba kendi havuzlarını açıyordu (%100 CPU)
+          TTS_THREADS: THREADS, OMP_NUM_THREADS: THREADS, MKL_NUM_THREADS: THREADS, OPENBLAS_NUM_THREADS: THREADS,
+          NUMEXPR_NUM_THREADS: THREADS, NUMBA_NUM_THREADS: THREADS, VECLIB_MAXIMUM_THREADS: THREADS } });
     let err = "";
     p.stderr.on("data", (d) => {
       const text = String(d);
@@ -772,11 +782,44 @@ async function applyPowerCap() {
   log(now === want ? `işlemci üst sınırı şarjda %${want} yapıldı` : `işlemci sınırı uygulanamadı (şu an: ${now})`);
 }
 
+/* ───────────── canlılık + işlemci izleme ─────────────
+ * Uzun işlerde de 3 dakikada bir heartbeat yazılır; Windows'ta en çok işlemci kullanan 6 süreç
+ * (3 sn aralıklı iki ölçümün farkı, tüm çekirdeklere göre %) app_settings.worker_cpu'ya kaydedilir. */
+const CPU_PS = String.raw`
+$n = [Environment]::ProcessorCount
+$a = @{}; Get-Process | ForEach-Object { if ($_.CPU) { $a[$_.Id] = $_.CPU } }
+Start-Sleep -Seconds 3
+Get-Process | Where-Object { $_.CPU -and $a.ContainsKey($_.Id) } |
+  ForEach-Object { [pscustomobject]@{ name = $_.ProcessName; pct = [math]::Round(($_.CPU - $a[$_.Id]) / 3 / $n * 100, 1); mb = [math]::Round($_.WorkingSet64 / 1MB) } } |
+  Sort-Object pct -Descending | Select-Object -First 6 | ConvertTo-Json -Compress`;
+
+function startMonitor() {
+  const tick = async () => {
+    try {
+      await sb.from("app_settings").upsert({
+        key: "worker_heartbeat",
+        value: { at: new Date().toISOString(), busy: true, pexels: Boolean(PEXELS || PIXABAY), stock: PEXELS ? "pexels" : PIXABAY ? "pixabay" : null },
+      });
+      if (!IS_WIN) return;
+      const out = await new Promise((resolve) => {
+        const p = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", CPU_PS], { windowsHide: true });
+        let buf = ""; p.stdout.on("data", (d) => (buf += d)); p.on("close", () => resolve(buf)); p.on("error", () => resolve(""));
+        setTimeout(() => p.kill(), 20_000);
+      });
+      const top = JSON.parse(out.trim() || "[]");
+      await sb.from("app_settings").upsert({ key: "worker_cpu", value: { at: new Date().toISOString(), threads: THREADS, top } });
+    } catch { /* izleme hatası işi bozmasın */ }
+  };
+  setTimeout(tick, 15_000);
+  setInterval(tick, 180_000).unref();
+}
+
 async function main() {
   if (!sb) throw new Error("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY tanımlı değil (.env dosyasını kontrol et)");
   if (process.argv.includes("--loop")) {
     await powerReport();
     try { await applyPowerCap(); } catch (e) { log("işlemci sınırı:", e.message); }
+    startMonitor();
     // worker_pause "boşalt ve yeniden başla" anlamında kullanılır: yeni worker açılınca kaldırılır
     await sb.from("app_settings").delete().eq("key", "worker_pause");
   }
