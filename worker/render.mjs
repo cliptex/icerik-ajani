@@ -665,8 +665,48 @@ export { renderVideo, buildAss };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /** --loop: bilgisayarda sürekli çalış (2 dk'da bir kuyruğa bak). Hata olursa logla ve devam et. */
+/* ───────────── güç tanılama (yalnızca okur, ayar değiştirmez) ─────────────
+ * Bilgisayar gece işi yarıda bırakıp kapanıyor/uyuyorsa sebebini görmek için: güç planı zaman aşımları,
+ * pil durumu ve son 48 saatin kapanma/uyku/uyanma olayları app_settings.worker_power_report'a yazılır. */
+const POWER_PS = String.raw`
+$ErrorActionPreference = 'SilentlyContinue'
+$since = (Get-Date).AddHours(-48)
+$ids = 1,12,13,41,42,107,109,506,507,1074,1076,6005,6006,6008
+$ev = Get-WinEvent -FilterHashtable @{LogName='System'; StartTime=$since; Id=$ids} -MaxEvents 80 |
+  ForEach-Object { [pscustomobject]@{ t = $_.TimeCreated.ToString('s'); id = $_.Id; src = $_.ProviderName;
+    msg = (($_.Message -split "\r?\n")[0..2] -join ' ').Substring(0, [Math]::Min(300, (($_.Message -split "\r?\n")[0..2] -join ' ').Length)) } }
+$q = (powercfg /query SCHEME_CURRENT SUB_SLEEP) -join "\n"
+$btn = (powercfg /query SCHEME_CURRENT SUB_BUTTONS) -join "\n"
+$scheme = (powercfg /getactivescheme) -join ' '
+$avail = (powercfg /a) -join "\n"
+$bat = Get-CimInstance Win32_Battery | Select-Object Name, BatteryStatus, EstimatedChargeRemaining
+$cs = Get-CimInstance Win32_ComputerSystem | Select-Object Manufacturer, Model, PCSystemType
+$au = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings' | Select-Object ActiveHoursStart, ActiveHoursEnd
+[pscustomobject]@{ at = (Get-Date).ToString('s'); scheme = $scheme; sleep = $q; buttons = $btn; available = $avail;
+  battery = $bat; system = $cs; update_active_hours = $au; events = @($ev) } | ConvertTo-Json -Depth 4 -Compress
+`;
+
+async function powerReport() {
+  if (!IS_WIN) return;
+  try {
+    const out = await new Promise((resolve, reject) => {
+      const p = spawn("powershell.exe", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", POWER_PS],
+        { windowsHide: true });
+      let buf = "";
+      p.stdout.on("data", (d) => (buf += d));
+      p.on("error", reject);
+      p.on("close", () => resolve(buf));
+      setTimeout(() => p.kill(), 60_000);
+    });
+    const report = JSON.parse(out.trim() || "{}");
+    await sb.from("app_settings").upsert({ key: "worker_power_report", value: report });
+    log("güç raporu kaydedildi");
+  } catch (e) { log("güç raporu alınamadı:", e.message); }
+}
+
 async function main() {
   if (!sb) throw new Error("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY tanımlı değil (.env dosyasını kontrol et)");
+  if (process.argv.includes("--loop")) await powerReport();
   if (!process.argv.includes("--loop")) return runOnce();
   const every = Number(process.env.WORKER_INTERVAL_SEC || 120) * 1000;
   log(`worker sürekli modda; ${every / 1000} sn'de bir kuyruğa bakılacak. Kapatmak için pencereyi kapat.`);
