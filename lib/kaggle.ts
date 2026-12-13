@@ -1,0 +1,136 @@
+import "server-only";
+import { db } from "./supabase";
+
+/**
+ * Ses ve video üretimini Kaggle'ın ücretsiz GPU'sunda çalıştırır (haftada ~30 saat, kart gerekmez).
+ * Kuyrukta iş varken ve Kaggle'da çalışan bir oturum yokken worker betiğini yeni sürüm olarak gönderir;
+ * Kaggle betiği depoyu klonlar, ses modelini kurar, worker'ı kuyruk boşalana kadar çalıştırır.
+ *
+ * Env: KAGGLE_USERNAME + (KAGGLE_API_TOKEN [yeni "API token", Bearer] ya da KAGGLE_KEY [eski kaggle.json, Basic])
+ * Gizli anahtarlar betiğe gönderim anında sunucuda eklenir; betik ÖZEL (private) tutulur.
+ */
+const API = "https://api.kaggle.com/v1/kernels.KernelsApiService";
+const KERNEL_TITLE = "Icerik Ajani Worker";
+const KERNEL_SLUG = "icerik-ajani-worker";
+const REPO = process.env.GITHUB_REPO || "cliptex/icerik-ajani";
+
+export function kaggleConfigured(): boolean {
+  return Boolean(process.env.KAGGLE_USERNAME && (process.env.KAGGLE_API_TOKEN || process.env.KAGGLE_KEY));
+}
+
+function authHeader(): string {
+  if (process.env.KAGGLE_API_TOKEN) return `Bearer ${process.env.KAGGLE_API_TOKEN}`;
+  const basic = Buffer.from(`${process.env.KAGGLE_USERNAME}:${process.env.KAGGLE_KEY}`).toString("base64");
+  return `Basic ${basic}`;
+}
+
+async function call<T>(method: string, body: Record<string, unknown>): Promise<T> {
+  const res = await fetch(`${API}/${method}`, {
+    method: "POST",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json", Authorization: authHeader(), "User-Agent": "icerik-ajani/1.0" },
+    body: JSON.stringify(body),
+  });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`Kaggle ${method} ${res.status}: ${text.slice(0, 300)}`);
+  return (text ? JSON.parse(text) : {}) as T;
+}
+
+/** Kaggle oturumu çalışıyor ya da sırada mı? (durum adı ya da sayı olarak gelebilir) */
+export async function kaggleSessionBusy(): Promise<{ busy: boolean; status: string; failure?: string }> {
+  try {
+    const r = await call<{ status?: string | number; failureMessage?: string }>("GetKernelSessionStatus", {
+      userName: process.env.KAGGLE_USERNAME, kernelSlug: KERNEL_SLUG,
+    });
+    const s = String(r.status ?? "").toUpperCase();
+    const busy = /QUEUED|RUNNING|NEW_SCRIPT|CANCEL_REQUESTED/.test(s) || ["0", "1", "4", "6"].includes(s);
+    return { busy, status: s || "?", failure: r.failureMessage };
+  } catch (e) {
+    // Betik hiç gönderilmediyse 404 döner: meşgul değil
+    if (/404|not found/i.test((e as Error).message)) return { busy: false, status: "YOK" };
+    throw e;
+  }
+}
+
+function pyStr(v: string | undefined): string {
+  return JSON.stringify(v ?? "");
+}
+
+/** Kaggle'da çalışacak betik (Python). Gizli değerler sadece bu özel betiğin içinde yer alır. */
+export function kernelSource(): string {
+  const env: Record<string, string | undefined> = {
+    SUPABASE_URL: process.env.SUPABASE_URL,
+    SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
+    PIXABAY_API_KEY: process.env.PIXABAY_API_KEY,
+    PEXELS_API_KEY: process.env.PEXELS_API_KEY,
+    YOUTUBE_UPLOAD_ENABLED: process.env.YOUTUBE_UPLOAD_ENABLED,
+  };
+  const envLines = Object.entries(env)
+    .filter(([, v]) => v)
+    .map(([k, v]) => `os.environ[${pyStr(k)}] = ${pyStr(v)}`)
+    .join("\n");
+  return `# İçerik Ajanı worker — Kaggle GPU üzerinde seslendirme + video (otomatik gönderilir, elle düzenleme)
+import os, subprocess, shutil, sys, time
+${envLines}
+os.environ["MAX_UPLOAD_MB"] = "48"
+os.environ["TIME_BUDGET_MIN"] = "600"
+os.environ["IDLE_EXIT_MIN"] = "25"
+os.environ["WORKER_INTERVAL_SEC"] = "60"
+os.environ["HF_HOME"] = "/kaggle/working/hf"
+os.environ["TQDM_DISABLE"] = "1"
+
+def sh(cmd):
+    print("$", cmd, flush=True)
+    subprocess.run(cmd, shell=True, check=True)
+
+W = "/kaggle/working"
+shutil.rmtree(f"{W}/repo", ignore_errors=True)
+sh(f"git clone --depth 1 https://github.com/${REPO} {W}/repo")
+if not shutil.which("ffmpeg"):
+    sh("apt-get -qq update && apt-get -qq install -y ffmpeg fonts-dejavu-core > /dev/null")
+# Node 22
+if not os.path.exists(f"{W}/node/bin/node"):
+    sh(f"curl -fsSL https://nodejs.org/dist/v22.12.0/node-v22.12.0-linux-x64.tar.xz | tar -xJ -C {W} && mv {W}/node-v22.12.0-linux-x64 {W}/node")
+os.environ["PATH"] = f"{W}/node/bin:" + os.environ["PATH"]
+sh(f"cd {W}/repo/worker && npm ci --omit=dev --no-audit --no-fund")
+# Ses modeli (Kaggle'ın torch'u yerine modelin sabitlediği sürümler kurulur)
+sh(f"{sys.executable} -m pip install -q -r {W}/repo/worker/requirements.txt")
+os.environ["PYTHON"] = sys.executable
+t0 = time.time()
+r = subprocess.run(f"cd {W}/repo/worker && node render.mjs --loop", shell=True)
+print(f"worker bitti: kod {r.returncode}, {int(time.time() - t0)} sn", flush=True)
+shutil.rmtree(f"{W}/repo", ignore_errors=True)
+`;
+}
+
+/** Kuyrukta iş varsa ve Kaggle boştaysa worker'ı başlatır. Otomatik pilotun her turunda çağrılır. */
+export async function dispatchKaggleIfNeeded(): Promise<string | null> {
+  if (!kaggleConfigured()) return null;
+  const { data: mode } = await db().from("app_settings").select("value").eq("key", "worker_mode").maybeSingle();
+  if (mode?.value !== "kaggle") return null;
+
+  const { count } = await db().from("render_jobs").select("id", { count: "exact", head: true })
+    .eq("status", "queued").lt("attempts", 3);
+  if (!count) return null;
+
+  const st = await kaggleSessionBusy();
+  if (st.busy) return `Kaggle çalışıyor (${st.status})`;
+
+  const res = await call<{ versionNumber?: number; error?: string; url?: string }>("SaveKernel", {
+    slug: `${process.env.KAGGLE_USERNAME}/${KERNEL_SLUG}`,
+    newTitle: KERNEL_TITLE,
+    text: kernelSource(),
+    language: "python",
+    kernelType: "script",
+    isPrivate: true,
+    enableGpu: true,
+    enableInternet: true,
+    machineShape: "NvidiaTeslaT4",
+  });
+  if (res.error) throw new Error(`Kaggle gönderimi: ${res.error}`);
+  await db().from("app_settings").upsert({
+    key: "kaggle_run",
+    value: { at: new Date().toISOString(), version: res.versionNumber ?? null, queued_jobs: count, prev_status: st.status, prev_failure: st.failure ?? null },
+  });
+  return `Kaggle başlatıldı (sürüm ${res.versionNumber ?? "?"}, ${count} iş)`;
+}

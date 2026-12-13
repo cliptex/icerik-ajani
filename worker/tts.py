@@ -141,7 +141,9 @@ def main():
     from chatterbox.mtl_tts import ChatterboxMultilingualTTS
 
     t0 = time.time()
-    model = ChatterboxMultilingualTTS.from_pretrained(device="cpu")
+    # Kaggle/GPU'da CUDA, dizüstünde CPU
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model = ChatterboxMultilingualTTS.from_pretrained(device=device)
     model.prepare_conditionals(args.ref, exaggeration=0.5)
     print(f"[tts] model hazır ({time.time() - t0:.0f} sn)", flush=True)
 

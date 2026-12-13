@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { advanceFor } from "@/lib/autopilot";
+import { dispatchKaggleIfNeeded } from "@/lib/kaggle";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -13,5 +14,8 @@ export async function GET(req: Request) {
   }
   // Bir adım ~2 dk sürebilir; 300 sn sınırını aşmamak için yeni adıma 150 sn'den sonra başlama
   const log = await advanceFor(150_000);
-  return NextResponse.json({ ok: true, idle: log.at(-1)?.idle ?? true, log });
+  // Seslendirme/video kuyruğunda iş varsa Kaggle GPU worker'ını başlat
+  let kaggle: string | null = null;
+  try { kaggle = await dispatchKaggleIfNeeded(); } catch (e) { kaggle = `Kaggle hatası: ${(e as Error).message}`; }
+  return NextResponse.json({ ok: true, idle: log.at(-1)?.idle ?? true, kaggle, log });
 }

@@ -656,6 +656,10 @@ async function publishItem(item) {
 // Sürekli modda süre bütçesi her turda yeniden başlar (eskiden süreç başlangıcından sayılıyordu:
 // 150 dk sonra worker hiç iş almıyordu). Kod güncellendiyse iş arasında durulur.
 let codeChanged = () => false;
+let lastWorkAt = Date.now();
+const ON_KAGGLE = Boolean(process.env.KAGGLE_KERNEL_RUN_TYPE || process.env.KAGGLE_URL_BASE);
+// Kaggle'da kuyruk bu kadar dakika boş kalırsa çık (GPU kotası boşa harcanmasın)
+const IDLE_EXIT_MS = Number(process.env.IDLE_EXIT_MIN || (ON_KAGGLE ? 25 : 0)) * 60e3;
 
 async function runOnce(runStarted = Date.now()) {
   // Panelde "worker son çalışma" göstermek için
@@ -668,6 +672,13 @@ async function runOnce(runStarted = Date.now()) {
   await sb.from("render_jobs").update({ status: "queued" })
     .eq("status", "rendering").lt("updated_at", new Date(Date.now() - 90 * 60e3).toISOString());
 
+  if (!ON_KAGGLE) {
+    const { data: mode } = await sb.from("app_settings").select("value").eq("key", "worker_mode").maybeSingle();
+    if (mode?.value === "kaggle") {
+      if (!runOnce._warned) { log("seslendirme/video artık Kaggle'da yapılıyor; bu bilgisayar iş almıyor"); runOnce._warned = true; }
+      return;
+    }
+  }
   while (Date.now() - runStarted < TIME_BUDGET_MS) {
     if (await codeChanged()) break;
     const { data, error } = await sb.rpc("claim_render_job");
@@ -675,6 +686,9 @@ async function runOnce(runStarted = Date.now()) {
     const job = Array.isArray(data) ? data[0] : data;
     if (!job) break;
     await processJob(job);
+    lastWorkAt = Date.now();
+    // Ses bitince video/short işlerinin hemen kuyruğa girmesi için otomatik pilotu tetikle (best-effort)
+    try { await sb.rpc("autopilot_tick"); } catch { /* sorun değil, cron 30 dk'da bir zaten çalışır */ }
   }
 
   if (process.env.YOUTUBE_UPLOAD_ENABLED === "true") {
@@ -849,6 +863,7 @@ async function main() {
   for (;;) {
     try { await runOnce(); } catch (e) { log("tur hatası:", e.message); }
     if (await codeChanged()) { log("worker kodu güncellendi, yeniden başlatılıyor"); process.exit(0); }
+    if (IDLE_EXIT_MS && Date.now() - lastWorkAt > IDLE_EXIT_MS) { log("kuyruk boş, çıkılıyor"); process.exit(0); }
     await sleep(every);
   }
 }
