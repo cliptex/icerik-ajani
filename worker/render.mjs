@@ -630,7 +630,11 @@ async function publishItem(item) {
 
 /* ───────────── ana döngü ───────────── */
 
-async function runOnce() {
+// Sürekli modda süre bütçesi her turda yeniden başlar (eskiden süreç başlangıcından sayılıyordu:
+// 150 dk sonra worker hiç iş almıyordu). Kod güncellendiyse iş arasında durulur.
+let codeChanged = () => false;
+
+async function runOnce(runStarted = Date.now()) {
   // Panelde "worker son çalışma" göstermek için
   await sb.from("app_settings").upsert({
     key: "worker_heartbeat",
@@ -641,7 +645,8 @@ async function runOnce() {
   await sb.from("render_jobs").update({ status: "queued" })
     .eq("status", "rendering").lt("updated_at", new Date(Date.now() - 90 * 60e3).toISOString());
 
-  while (Date.now() - started < TIME_BUDGET_MS) {
+  while (Date.now() - runStarted < TIME_BUDGET_MS) {
+    if (await codeChanged()) break;
     const { data, error } = await sb.rpc("claim_render_job");
     if (error) throw new Error(`claim: ${error.message}`);
     const job = Array.isArray(data) ? data[0] : data;
@@ -653,7 +658,7 @@ async function runOnce() {
     const { data: items } = await sb.from("publish_queue").select("*")
       .eq("status", "queued").in("platform", ["youtube", "youtube_shorts"]).order("created_at").limit(5);
     for (const item of items || []) {
-      if (Date.now() - started > TIME_BUDGET_MS) break;
+      if (Date.now() - runStarted > TIME_BUDGET_MS) break;
       await publishItem(item);
     }
   }
@@ -713,11 +718,12 @@ async function main() {
   // Kod güncellenince (render.mjs) kendini kapat: çalıştırıcı (calistir.ps1) 30 sn sonra yeni sürümle açar
   const self = fileURLToPath(import.meta.url);
   const startedMtime = (await stat(self)).mtimeMs;
+  codeChanged = async () => {
+    try { return (await stat(self)).mtimeMs !== startedMtime; } catch { return false; }
+  };
   for (;;) {
     try { await runOnce(); } catch (e) { log("tur hatası:", e.message); }
-    try {
-      if ((await stat(self)).mtimeMs !== startedMtime) { log("worker kodu güncellendi, yeniden başlatılıyor"); process.exit(0); }
-    } catch { /* dosya okunamadıysa devam */ }
+    if (await codeChanged()) { log("worker kodu güncellendi, yeniden başlatılıyor"); process.exit(0); }
     await sleep(every);
   }
 }
