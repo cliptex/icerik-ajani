@@ -24,6 +24,9 @@ Girdideki onaylanmış konu için, videoda kullanılacak **somut iddiaları** ç
 5. `evidence`: kararın gerekçesi, 1-3 cümle, kendi cümlelerinle.
 6. Spekülasyon, söylenti ve "iddia ediliyor" türü bilgileri `disputed` olarak işaretle.
 7. `topic_ok`: `false` veya `unverifiable` iddialar konunun ana omurgasıysa, ya da videoyu taşıyacak en az 4 somut doğrulanmış veri bulamadıysan `false` döndür.
+7a. **Güncellik:** Bugün {{today}}. Konunun dayandığı ana olayın tarihini kaynaktan doğrula. Olay bugüne göre eskimişse
+    (haber/spor için 7 günden, diğerleri için 30 günden eski), başka bir yılın haberiyse ya da konu sonuçlanmış bir olayı
+    "yakında olacak" gibi anlatıyorsa `topic_ok: false` ver ve `notes` içinde gerçek tarihi yaz.
 8. `claim` metnini tam ve kendi başına anlaşılır yaz (kim, ne, ne zaman, kaç); kaynağın tarihini `evidence` içinde belirt.
 
 ## Çıktı

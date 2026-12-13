@@ -1,5 +1,5 @@
 import "server-only";
-import { webSearch } from "./websearch";
+import { effectiveRecency, webSearch } from "./websearch";
 import type { LlmCall, LlmResult } from "./gemini";
 
 /**
@@ -22,7 +22,14 @@ const TOOLS = [
       description: "İnternette güncel bilgi arar. Kısa, net sorgu kullan. Sonuç: başlık, url, içerik özeti, tarih.",
       parameters: {
         type: "object",
-        properties: { query: { type: "string", description: "Arama sorgusu" } },
+properties: {
+          query: { type: "string", description: "Arama sorgusu" },
+          recency: {
+            type: "string",
+            enum: ["day", "week", "month", "year", "any"],
+            description: "Sonuçların en fazla ne kadar eski olabileceği. Güncel haber/maç/transfer için 'week' ya da 'day'; tarihi ya da kalıcı bilgi için 'any'.",
+          },
+        },
         required: ["query"],
       },
     },
@@ -106,9 +113,10 @@ export async function groqGenerate(c: LlmCall): Promise<LlmResult> {
       } else {
         usage.web_searches++;
         try {
-          const q = String(JSON.parse(call.function.arguments || "{}").query ?? "").slice(0, 300);
+          const args = JSON.parse(call.function.arguments || "{}");
+          const q = String(args.query ?? "").slice(0, 300);
           // Groq'un dakikalık token sınırı dar → sonuç özetlerini kısa tut
-          const hits = (await webSearch(q, 4)).map((h) => ({ ...h, content: h.content.slice(0, 600) }));
+          const hits = (await webSearch(q, 4, effectiveRecency(args.recency, c.searchRecency))).map((h) => ({ ...h, content: h.content.slice(0, 600) }));
           hits.forEach((h) => searched.push({ title: h.title, url: h.url }));
           content = JSON.stringify({ results: hits });
         } catch (e) {

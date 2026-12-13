@@ -1,5 +1,5 @@
 import "server-only";
-import { searchConfigured, webSearch } from "./websearch";
+import { effectiveRecency, searchConfigured, webSearch, type Recency } from "./websearch";
 
 /**
  * Google Gemini sağlayıcısı (ücretsiz katman).
@@ -20,6 +20,8 @@ export interface LlmCall {
   user: string;
   maxTokens: number;
   webSearch: boolean;
+  /** Aramalarda zorunlu tarih üst sınırı (ör. araştırma ajanı için "week") */
+  searchRecency?: Recency | null;
   /** Bu çağrının bitmesi gereken zaman (ms epoch). Vercel 300 sn sınırına takılmamak için. */
   deadline?: number;
 }
@@ -70,7 +72,14 @@ const SEARCH_TOOL = {
         "İnternette güncel bilgi arar. Kısa, net sorgular kullan (Türkçe veya İngilizce). Sonuç: başlık, url, içerik özeti, tarih.",
       parameters: {
         type: "object",
-        properties: { query: { type: "string", description: "Arama sorgusu" } },
+properties: {
+          query: { type: "string", description: "Arama sorgusu" },
+          recency: {
+            type: "string",
+            enum: ["day", "week", "month", "year", "any"],
+            description: "Sonuçların en fazla ne kadar eski olabileceği. Güncel haber/maç/transfer için 'week' ya da 'day'; tarihi ya da kalıcı bilgi için 'any'.",
+          },
+        },
         required: ["query"],
       },
     },
@@ -192,7 +201,7 @@ async function runWithModel(model: string, c: LlmCall): Promise<LlmResult> {
       } else {
         usage.web_searches++;
         try {
-          const hits = await webSearch(query);
+          const hits = await webSearch(query, 5, effectiveRecency(fc.args?.recency, c.searchRecency));
           hits.forEach((h) => searched.push({ title: h.title, url: h.url }));
           response = { results: hits };
         } catch (e) {

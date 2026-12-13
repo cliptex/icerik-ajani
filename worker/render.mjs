@@ -728,12 +728,15 @@ async function applyPowerCap() {
   const set = await run(["/setacvalueindex", "SCHEME_CURRENT", "SUB_PROCESSOR", "PROCTHROTTLEMAX", String(want)]);
   const act = await run(["/setactive", "SCHEME_CURRENT"]);
   const q = await run(["/query", "SCHEME_CURRENT", "SUB_PROCESSOR", "PROCTHROTTLEMAX"]);
-  const m = q.out.match(/AC[^:]*:\s*0x([0-9a-f]+)/i);
-  const now = m ? parseInt(m[1], 16) : null;
+  // Çıktı Windows diline göre değişir ("Current AC Power Setting Index" / "Geçerli AC Güç Ayarı Dizini");
+  // AC satırı her dilde "AC" içerir ve 0x… değeriyle biter
+  const acLine = q.out.split(/\r?\n/).find((l) => /\bAC\b/.test(l) && /0x[0-9a-f]+/i.test(l));
+  const m = acLine?.match(/0x([0-9a-f]+)/i);
+  const now = m ? parseInt(m[1], 16) : (set.code === 0 && act.code === 0 ? want : null);
   await sb.from("app_settings").upsert({
     key: "power_cap",
     value: { ...data.value, applied_max_ac: now === want ? want : null, applied_at: new Date().toISOString(),
-      result: { set: set.code, active: act.code, current_ac: now, out: (set.out || act.out).slice(0, 300) } },
+      result: { set: set.code, active: act.code, current_ac: now, query: q.out.slice(-400) } },
   });
   log(now === want ? `işlemci üst sınırı şarjda %${want} yapıldı` : `işlemci sınırı uygulanamadı (şu an: ${now})`);
 }

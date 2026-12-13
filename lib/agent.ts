@@ -6,6 +6,7 @@ import { z } from "zod";
 import type { Channel } from "./types";
 import { db } from "./supabase";
 import { geminiGenerate } from "./gemini";
+import type { Recency } from "./websearch";
 import { groqConfigured, groqGenerate } from "./openai-compat";
 
 export type AgentName = "research" | "verify" | "script" | "shorts" | "seo" | "risk" | "visuals" | "editor";
@@ -122,6 +123,8 @@ export interface RunAgentOptions<S extends z.ZodTypeAny> {
   maxTokens?: number;
   webSearch?: boolean;
   topicId?: string;
+  /** Aramalarda zorunlu tarih üst sınırı; verilmezse araştırma ajanı için kanal ayarı (search_recency) ya da "week" */
+  searchRecency?: Recency | null;
 }
 
 export interface AgentResult<T> {
@@ -155,6 +158,10 @@ async function logRun<S extends z.ZodTypeAny>(
 
 async function runAgentInner<S extends z.ZodTypeAny>(opts: RunAgentOptions<S>): Promise<AgentResult<z.infer<S>>> {
   const { agent, channel, input, schema, maxTokens = 8000, webSearch = true } = opts;
+  // Araştırma eski haberi güncel sanmasın: aramalar varsayılan olarak son 1 haftayla sınırlı
+  const settingRecency = (channel.settings as Record<string, unknown> | undefined)?.search_recency as Recency | "any" | undefined;
+  const searchRecency: Recency | null = opts.searchRecency !== undefined ? opts.searchRecency
+    : agent === "research" ? (settingRecency === "any" ? null : settingRecency ?? "week") : null;
 
   const template = await loadPrompt(agent);
   const system = fillTemplate(template, {
@@ -174,7 +181,7 @@ async function runAgentInner<S extends z.ZodTypeAny>(opts: RunAgentOptions<S>): 
     const left = deadline - Date.now();
     if (errors.length && left < 50_000) break; // yedeğe geçecek vakit yok
     try {
-      const call = { system, user: userText, maxTokens, webSearch, deadline };
+      const call = { system, user: userText, maxTokens, webSearch, deadline, searchRecency };
       const r =
         provider === "gemini" ? await geminiGenerate(call)
         : provider === "groq" ? await groqGenerate(call)
