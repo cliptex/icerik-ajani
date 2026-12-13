@@ -12,6 +12,10 @@ import os as _os
 _os.environ.setdefault("TQDM_DISABLE", "1")
 _os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
 _os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
+# Matematik kütüphaneleri import anında iş parçacığı havuzu kurar: sınırı import'lardan ÖNCE ver
+_t = _os.environ.get("TTS_THREADS") or str(max(2, (_os.cpu_count() or 4) // 4))
+for _k in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS", "NUMBA_NUM_THREADS"):
+    _os.environ.setdefault(_k, _t)
 import argparse
 import json
 import os
