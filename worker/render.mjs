@@ -711,7 +711,11 @@ async function powerReport() {
 
 async function main() {
   if (!sb) throw new Error("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY tanımlı değil (.env dosyasını kontrol et)");
-  if (process.argv.includes("--loop")) await powerReport();
+  if (process.argv.includes("--loop")) {
+    await powerReport();
+    // worker_pause "boşalt ve yeniden başla" anlamında kullanılır: yeni worker açılınca kaldırılır
+    await sb.from("app_settings").delete().eq("key", "worker_pause");
+  }
   if (!process.argv.includes("--loop")) return runOnce();
   const every = Number(process.env.WORKER_INTERVAL_SEC || 120) * 1000;
   log(`worker sürekli modda; ${every / 1000} sn'de bir kuyruğa bakılacak. Kapatmak için pencereyi kapat.`);
