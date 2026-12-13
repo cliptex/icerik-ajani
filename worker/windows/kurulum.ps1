@@ -15,7 +15,12 @@ $Tmp = Join-Path $Tools "_tmp"
 New-Item -ItemType Directory -Force $Tmp | Out-Null
 $env:TEMP = $Tmp; $env:TMP = $Tmp
 $Log = Join-Path $Root "kurulum.log"
-Start-Transcript -Path $Log -Append | Out-Null
+try { Start-Transcript -Path $Log -Append -ErrorAction Stop | Out-Null }
+catch {
+  # Eski bir kurulum penceresi açık kalıp log'u kilitlediyse ayrı dosyaya yaz
+  $Log = Join-Path $Root ("kurulum-" + (Get-Date -Format "HHmmss") + ".log")
+  Start-Transcript -Path $Log | Out-Null
+}
 
 function Step($m) { Write-Host "`n==> $m" -ForegroundColor Cyan }
 function Ok($m)   { Write-Host "    ✓ $m" -ForegroundColor Green }

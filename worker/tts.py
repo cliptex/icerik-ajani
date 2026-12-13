@@ -6,6 +6,12 @@ Kullanım:
   python worker/tts.py --ref ref.wav --jobs jobs.json --out outdir
 jobs.json: [{"id": "sec_-1", "text": "..."}, ...]  → outdir/<id>.wav
 """
+import os as _os
+# Chatterbox/HF ilerleme çubukları saniyede yüzlerce satır basıyordu; worker penceresindeki PowerShell bunu
+# işlerken işlemciyi %90+ yiyordu (bilgisayarın ısınıp kapanmasının bir sebebi). Hepsini kapat.
+_os.environ.setdefault("TQDM_DISABLE", "1")
+_os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
+_os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
 import argparse
 import json
 import os

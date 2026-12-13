@@ -17,8 +17,13 @@ Add-Type -Namespace W -Name P -MemberDefinition '[DllImport("kernel32.dll")] pub
 [W.P]::SetThreadExecutionState(0x80000001) | Out-Null   # ES_CONTINUOUS | ES_SYSTEM_REQUIRED
 Write-Host "İçerik Ajanı Worker çalışıyor. Seslendirme ve video işleri otomatik yapılır." -ForegroundColor Green
 Write-Host "Günlük: $(Join-Path $Root 'worker.log')`n"
+# Günlüğü node kendisi yazar. Eskiden çıktı PowerShell boru hattından (Tee-Object) geçiyordu; ses modelinin
+# ilerleme çubukları yüzünden PowerShell işlemciyi %90+ yiyordu. Artık boru hattı yok.
+$Log = Join-Path $Root "worker.log"
+$env:WORKER_LOG = $Log
 while ($true) {
-  & $Node --env-file="$(Join-Path $Root '.env')" (Join-Path $Root "render.mjs") --loop 2>&1 | Tee-Object -FilePath (Join-Path $Root "worker.log") -Append
+  if ((Test-Path $Log) -and ((Get-Item $Log).Length -gt 5MB)) { Move-Item $Log (Join-Path $Root "worker.old.log") -Force }
+  & $Node --env-file="$(Join-Path $Root '.env')" (Join-Path $Root "render.mjs") --loop
   Write-Host "Worker durdu; 30 sn sonra yeniden başlatılıyor..." -ForegroundColor Yellow
   Start-Sleep -Seconds 30
 }

@@ -7,7 +7,7 @@
 
 import { createClient } from "@supabase/supabase-js";
 import { spawn } from "node:child_process";
-import { mkdtemp, writeFile, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, rm, stat, appendFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -26,7 +26,12 @@ const FONT = IS_WIN ? "Arial" : "DejaVu Sans";
 const DRAWFONT = IS_WIN ? "fontfile='C\\:/Windows/Fonts/arialbd.ttf'" : `font='${FONT}'`;
 const started = Date.now();
 
-const log = (...a) => console.log(new Date().toISOString().slice(11, 19), ...a);
+const LOG_FILE = process.env.WORKER_LOG || "";
+const log = (...a) => {
+  const line = [new Date().toISOString().slice(11, 19), ...a].join(" ");
+  console.log(line);
+  if (LOG_FILE) appendFile(LOG_FILE, line + "\n").catch(() => {});
+};
 
 /* ───────────── yardımcılar ───────────── */
 
@@ -449,9 +454,17 @@ async function runTts(ref, items, dir) {
   await writeFile(jobsFile, JSON.stringify(items));
   await new Promise((resolve, reject) => {
     const p = spawn(PY, [path.join(HERE, "tts.py"), "--ref", ref, "--jobs", jobsFile, "--out", outDir, "--lang", "tr"],
-      { stdio: ["ignore", "inherit", "pipe"] });
+      { stdio: ["ignore", "inherit", "pipe"],
+        env: { ...process.env, TQDM_DISABLE: "1", HF_HUB_DISABLE_PROGRESS_BARS: "1", PYTHONIOENCODING: "utf-8" } });
     let err = "";
-    p.stderr.on("data", (d) => { err += d; process.stderr.write(d); });
+    p.stderr.on("data", (d) => {
+      const text = String(d);
+      err = (err + text).slice(-8000);   // sadece son kısmı tut (bellek şişmesin)
+      // ilerleme çubuğu/uyarı gürültüsünü konsola basma; yalnızca kendi satırlarımız ve hatalar
+      for (const line of text.split(/\r|\n/)) {
+        if (/^\[tts\]|Traceback|Error|error:/.test(line.trim())) log(line.trim());
+      }
+    });
     p.on("close", (code) => (code === 0 ? resolve() : reject(new Error(`tts.py ${code}: ${err.slice(-800)}`))));
   });
   return outDir;
