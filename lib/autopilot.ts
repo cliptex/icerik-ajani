@@ -172,6 +172,9 @@ export async function advanceOnce(): Promise<StepResult> {
   for (const t of await topicsIn("approved")) {
     if (t.notes?.startsWith("⚠ Doğrulama geçmedi")) {
       await must(db().from("topics").update({ status: "rejected" }).eq("id", t.id), "doğrulanamayan konuyu eleme");
+      // Kanalın bugünkü videosu boşa düşmesin: aynı gün yeniden araştırma yapılabilsin (günde en çok 3 araştırma)
+      const ch = channels.find((c) => c.id === t.channel_id);
+      if (ch) await setSetting(ch, { last_research_at: null });
       return { idle: false, action: "Doğrulanamayan konu elendi", detail: t.title, topic_id: t.id, channel: chName(t.channel_id) };
     }
     return onTopic(t.id, chName(t.channel_id), "İddialar doğrulanıyor", async () => {
@@ -185,8 +188,9 @@ export async function advanceOnce(): Promise<StepResult> {
   for (const c of channels) {
     const settings = (c.settings ?? {}) as Record<string, unknown>;
     const quota = Number(settings.daily_videos ?? 1);
+    // Doğrulamada elenen konu kotadan düşmez: sadece bugün onaylanıp hâlâ yaşayan konular sayılır
     const { count: todayCount } = await db().from("topics").select("id", { count: "exact", head: true })
-      .eq("channel_id", c.id).gte("approved_at", dayStart);
+      .eq("channel_id", c.id).gte("approved_at", dayStart).neq("status", "rejected");
     const left = quota - (todayCount ?? 0);
     if (left <= 0) continue;
 
@@ -209,8 +213,11 @@ export async function advanceOnce(): Promise<StepResult> {
     const lastTry = settings.last_research_try ? new Date(String(settings.last_research_try)).getTime() : 0;
     const researchedToday = last && last.toISOString() >= dayStart;
     if (researchedToday || Date.now() - lastTry < RESEARCH_RETRY_MS) continue;
+    const today = dayStart.slice(0, 10);
+    const runsToday = settings.research_day === today ? Number(settings.research_runs ?? 0) : 0;
+    if (runsToday >= 3) continue; // aynı gün en çok 3 araştırma (Tavily kredisi)
 
-    await setSetting(c, { last_research_try: new Date().toISOString() });
+    await setSetting(c, { last_research_try: new Date().toISOString(), research_day: today, research_runs: runsToday + 1 });
     await announce(`[${c.name}] Yeni konular araştırılıyor`);
     try {
       const r = await researchTopics(c.id, Number(settings.daily_topics ?? 4));
