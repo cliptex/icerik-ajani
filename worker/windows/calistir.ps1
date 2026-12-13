@@ -24,6 +24,7 @@ $env:WORKER_LOG = $Log
 while ($true) {
   if ((Test-Path $Log) -and ((Get-Item $Log).Length -gt 5MB)) { Move-Item $Log (Join-Path $Root "worker.old.log") -Force }
   & $Node --env-file="$(Join-Path $Root '.env')" (Join-Path $Root "render.mjs") --loop
+  if ($LASTEXITCODE -eq 3) { Write-Host "Başka bir worker penceresi zaten açık; bu pencere kapanıyor." -ForegroundColor Yellow; Start-Sleep -Seconds 5; exit }
   Write-Host "Worker durdu; 30 sn sonra yeniden başlatılıyor..." -ForegroundColor Yellow
   Start-Sleep -Seconds 30
 }

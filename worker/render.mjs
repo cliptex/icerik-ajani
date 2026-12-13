@@ -814,8 +814,22 @@ function startMonitor() {
   setInterval(tick, 180_000).unref();
 }
 
+/** Aynı bilgisayarda ikinci worker açılmasın (başlangıç kısayolu + elle açma iki ses modelini birden yüklüyordu). */
+async function singleInstance() {
+  const lock = path.join(HERE, "worker.lock");
+  try {
+    const old = Number((await readFile(lock, "utf8")).trim());
+    if (old && old !== process.pid) {
+      try { process.kill(old, 0); log(`başka bir worker zaten çalışıyor (pid ${old}); bu pencere kapanıyor`); process.exit(3); }
+      catch { /* eski süreç ölmüş, kilidi devral */ }
+    }
+  } catch { /* kilit yok */ }
+  await writeFile(lock, String(process.pid));
+}
+
 async function main() {
   if (!sb) throw new Error("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY tanımlı değil (.env dosyasını kontrol et)");
+  if (process.argv.includes("--loop")) await singleInstance();
   if (process.argv.includes("--loop")) {
     await powerReport();
     try { await applyPowerCap(); } catch (e) { log("işlemci sınırı:", e.message); }
