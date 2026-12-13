@@ -34,7 +34,15 @@ export async function researchTopics(channel_id: string, count: number, focus?: 
   const { data, usage, searched } = await runAgent({
     agent: "research",
     channel,
-    input: { count, focus: focus ?? null, exclude_titles: (recent ?? []).map((t) => t.title) },
+    input: {
+      count,
+      focus: focus ?? null,
+      // Silinmiş eski konuların başlıkları da (settings.past_titles) tekrar önerilmesin
+      exclude_titles: [
+        ...(recent ?? []).map((t) => t.title),
+        ...((channel.settings as Record<string, unknown>)?.past_titles as string[] | undefined ?? []),
+      ].slice(0, 120),
+    },
     schema: Output,
     maxTokens: 6000,
   });

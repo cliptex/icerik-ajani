@@ -709,10 +709,40 @@ async function powerReport() {
   } catch (e) { log("güç raporu alınamadı:", e.message); }
 }
 
+/* ───────────── işlemci üst sınırı (yalnızca panelde/DB'de istenirse) ─────────────
+ * app_settings.power_cap = { max_ac: 80 } → şarjdayken işlemci en yüksek durumu %80 (turbo kapanır, ısı düşer).
+ * Kullanıcı onayıyla istenir; uygulanınca sonucu aynı kayda yazılır. Geri almak için max_ac: 100. */
+async function applyPowerCap() {
+  if (!IS_WIN) return;
+  const { data } = await sb.from("app_settings").select("value").eq("key", "power_cap").maybeSingle();
+  const want = Number(data?.value?.max_ac);
+  if (!want || want < 50 || want > 100 || data?.value?.applied_max_ac === want) return;
+  const run = (args) => new Promise((resolve) => {
+    const p = spawn("powercfg", args, { windowsHide: true });
+    let out = "";
+    p.stdout.on("data", (d) => (out += d));
+    p.stderr.on("data", (d) => (out += d));
+    p.on("close", (code) => resolve({ code, out: out.trim().slice(0, 500) }));
+    p.on("error", (e) => resolve({ code: -1, out: e.message }));
+  });
+  const set = await run(["/setacvalueindex", "SCHEME_CURRENT", "SUB_PROCESSOR", "PROCTHROTTLEMAX", String(want)]);
+  const act = await run(["/setactive", "SCHEME_CURRENT"]);
+  const q = await run(["/query", "SCHEME_CURRENT", "SUB_PROCESSOR", "PROCTHROTTLEMAX"]);
+  const m = q.out.match(/AC[^:]*:\s*0x([0-9a-f]+)/i);
+  const now = m ? parseInt(m[1], 16) : null;
+  await sb.from("app_settings").upsert({
+    key: "power_cap",
+    value: { ...data.value, applied_max_ac: now === want ? want : null, applied_at: new Date().toISOString(),
+      result: { set: set.code, active: act.code, current_ac: now, out: (set.out || act.out).slice(0, 300) } },
+  });
+  log(now === want ? `işlemci üst sınırı şarjda %${want} yapıldı` : `işlemci sınırı uygulanamadı (şu an: ${now})`);
+}
+
 async function main() {
   if (!sb) throw new Error("SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY tanımlı değil (.env dosyasını kontrol et)");
   if (process.argv.includes("--loop")) {
     await powerReport();
+    try { await applyPowerCap(); } catch (e) { log("işlemci sınırı:", e.message); }
     // worker_pause "boşalt ve yeniden başla" anlamında kullanılır: yeni worker açılınca kaldırılır
     await sb.from("app_settings").delete().eq("key", "worker_pause");
   }
