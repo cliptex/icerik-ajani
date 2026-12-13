@@ -687,8 +687,26 @@ $avail = (powercfg /a) -join "\n"
 $bat = Get-CimInstance Win32_Battery | Select-Object Name, BatteryStatus, EstimatedChargeRemaining
 $cs = Get-CimInstance Win32_ComputerSystem | Select-Object Manufacturer, Model, PCSystemType
 $au = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\WindowsUpdate\UX\Settings' | Select-Object ActiveHoursStart, ActiveHoursEnd
+# Kernel-Power 41 ayrıntısı: BugcheckCode (0 = mavi ekran yok, ani güç kaybı/donma), PowerButtonTimestamp (0 değilse güç tuşu)
+$k41 = Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-Kernel-Power'; Id=41; StartTime=$since} -MaxEvents 10 |
+  ForEach-Object { $x = [xml]$_.ToXml(); $d = @{}; $x.Event.EventData.Data | ForEach-Object { $d[$_.Name] = $_.'#text' };
+    [pscustomobject]@{ t = $_.TimeCreated.ToString('s'); bugcheck = $d.BugcheckCode; p1 = $d.BugcheckParameter1;
+      sleep = $d.SleepInProgress; button = $d.PowerButtonTimestamp; long_button = $d.LongPowerButtonPressDetected; conn = $d.ConnectedStandbyInProgress } }
+$whea = Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-WHEA-Logger'; StartTime=$since.AddDays(-5)} -MaxEvents 20 |
+  ForEach-Object { [pscustomobject]@{ t = $_.TimeCreated.ToString('s'); id = $_.Id; msg = (($_.Message -split "\r?\n")[0..3] -join ' ') } }
+$bug = Get-WinEvent -FilterHashtable @{LogName='System'; Id=1001; StartTime=$since.AddDays(-5)} -MaxEvents 10 |
+  ForEach-Object { [pscustomobject]@{ t = $_.TimeCreated.ToString('s'); src = $_.ProviderName; msg = (($_.Message -split "\r?\n")[0..2] -join ' ') } }
+$dumps = Get-ChildItem 'C:\Windows\Minidump' -ErrorAction SilentlyContinue | Select-Object Name, LastWriteTime, Length
+$mem = Get-CimInstance Win32_PhysicalMemory | Select-Object Capacity, Speed, Manufacturer, PartNumber
+$os = Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize, FreePhysicalMemory, Caption, BuildNumber
+$cpu = Get-CimInstance Win32_Processor | Select-Object Name, NumberOfCores, NumberOfLogicalProcessors, CurrentClockSpeed, MaxClockSpeed
+$batt = Get-CimInstance -Namespace root\wmi -ClassName BatteryFullChargedCapacity | Select-Object FullChargedCapacity
+$battd = Get-CimInstance -Namespace root\wmi -ClassName BatteryStaticData | Select-Object DesignedCapacity
+$temp = Get-CimInstance -Namespace root\wmi -ClassName MSAcpi_ThermalZoneTemperature | ForEach-Object { [math]::Round($_.CurrentTemperature / 10 - 273.15, 1) }
 [pscustomobject]@{ at = (Get-Date).ToString('s'); scheme = $scheme; sleep = $q; buttons = $btn; available = $avail;
-  battery = $bat; system = $cs; update_active_hours = $au; events = @($ev) } | ConvertTo-Json -Depth 4 -Compress
+  battery = $bat; battery_full = $batt; battery_design = $battd; system = $cs; cpu = $cpu; memory = $mem; os = $os;
+  temps_c = @($temp); update_active_hours = $au; kernel_power_41 = @($k41); whea = @($whea); bugcheck = @($bug);
+  minidumps = @($dumps); events = @($ev) } | ConvertTo-Json -Depth 4 -Compress
 `;
 
 async function powerReport() {
