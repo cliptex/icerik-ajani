@@ -46,6 +46,20 @@ os.environ["NUMBA_CACHE_DIR"] = NUMBA_CACHE
 
 from tr_numbers import normalize_tr  # noqa: E402
 import torch  # noqa: E402
+
+# Dizüstünde ses üretimi tüm çekirdekleri saatlerce %100 kullanınca makine ısınıp aniden kapanıyordu
+# (Kernel-Power 41). İş parçacığı sayısını sınırla ve süreci düşük önceliğe al: biraz yavaş ama güvenli.
+_threads = int(os.environ.get("TTS_THREADS") or max(2, (os.cpu_count() or 4) // 4))
+torch.set_num_threads(_threads)
+torch.set_num_interop_threads(1)
+if os.name == "nt":
+    try:
+        import ctypes
+        BELOW_NORMAL = 0x00004000
+        ctypes.windll.kernel32.SetPriorityClass(ctypes.windll.kernel32.GetCurrentProcess(), BELOW_NORMAL)
+    except Exception:  # noqa: BLE001 — öncelik ayarlanamazsa yine de çalış
+        pass
+COOLDOWN_SEC = float(os.environ.get("TTS_COOLDOWN_SEC", "1.5"))  # parçalar arası soğuma molası
 import soundfile as sf  # noqa: E402
 
 MAX_CHARS = 260  # tek üretim ~40 sn ile sınırlı; cümle grupları bu boyda tutulur
@@ -142,6 +156,8 @@ def main():
             )
             pieces.append(trim_artifacts(wav.cpu(), model.sr))
             pieces.append(pause)
+            if COOLDOWN_SEC > 0:
+                time.sleep(COOLDOWN_SEC)
         audio = torch.cat(pieces, dim=1)
         path = os.path.join(args.out, f"{job['id']}.wav")
         # soundfile: Windows ve Linux'ta ek ses arka ucu gerektirmeden WAV yazar
