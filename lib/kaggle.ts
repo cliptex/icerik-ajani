@@ -46,8 +46,8 @@ export async function kaggleSessionBusy(): Promise<{ busy: boolean; status: stri
     const busy = /QUEUED|RUNNING|NEW_SCRIPT|CANCEL_REQUESTED/.test(s) || ["0", "1", "4", "6"].includes(s);
     return { busy, status: s || "?", failure: r.failureMessage };
   } catch (e) {
-    // Betik hiç gönderilmediyse 404 döner: meşgul değil
-    if (/404|not found/i.test((e as Error).message)) return { busy: false, status: "YOK" };
+    // Betik hiç gönderilmediyse Kaggle 404 ya da 403 (kernels.get izni yok) döner: meşgul değil
+    if (/404|not found|403|PERMISSION_DENIED/i.test((e as Error).message)) return { busy: false, status: "YOK" };
     throw e;
   }
 }
