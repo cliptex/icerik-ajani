@@ -142,6 +142,8 @@ export async function dispatchKaggleIfNeeded(): Promise<string | null> {
     .eq("status", "queued").lt("attempts", 3);
   if (!count) return null;
 
+  const { data: shapeRow } = await db().from("app_settings").select("value").eq("key", "kaggle_shape").maybeSingle();
+  const shape = typeof shapeRow?.value === "string" ? shapeRow.value : "NvidiaTeslaT4";
   const st = await kaggleSessionBusy();
   const { data: lastRun } = await db().from("app_settings").select("value").eq("key", "kaggle_run").maybeSingle();
   const run = (lastRun?.value ?? {}) as { at?: string; shapeless?: boolean };
@@ -171,12 +173,13 @@ export async function dispatchKaggleIfNeeded(): Promise<string | null> {
     isPrivate: true,
     enableGpu: true,
     enableInternet: true,
-    ...(stuck ? {} : { machineShape: "NvidiaTeslaT4" }),
+    // GPU tipi app_settings.kaggle_shape ile seçilebilir (ör. "NvidiaTeslaP100"); T4 kuyruğu tıkanırsa değiştirilir
+    ...(stuck ? {} : { machineShape: shape }),
   });
   if (res.error) throw new Error(`Kaggle gönderimi: ${res.error}`);
   await db().from("app_settings").upsert({
     key: "kaggle_run",
-    value: { at: new Date().toISOString(), version: res.versionNumber ?? null, queued_jobs: count, prev_status: st.status, shapeless: stuck,
+    value: { at: new Date().toISOString(), version: res.versionNumber ?? null, queued_jobs: count, prev_status: st.status, shapeless: stuck, shape: stuck ? null : shape,
       prev_failure: st.failure ?? null, prev_log: prevLog },
   });
   return `Kaggle başlatıldı (sürüm ${res.versionNumber ?? "?"}, ${count} iş)`;
