@@ -94,7 +94,8 @@ os.environ["MAX_UPLOAD_MB"] = "48"
 os.environ["TIME_BUDGET_MIN"] = "600"
 os.environ["IDLE_EXIT_MIN"] = "25"
 os.environ["WORKER_INTERVAL_SEC"] = "60"
-os.environ["HF_HOME"] = "/kaggle/working/hf"
+# Büyük dosyalar /tmp'de: /kaggle/working çıktı olarak kaydedilir, model/ortam orada şişirmesin
+os.environ["HF_HOME"] = "/tmp/hf"
 os.environ["TQDM_DISABLE"] = "1"
 
 def sh(cmd):
@@ -107,18 +108,22 @@ sh(f"git clone --depth 1 https://github.com/${REPO} {W}/repo")
 if not shutil.which("ffmpeg"):
     sh("apt-get -qq update && apt-get -qq install -y ffmpeg fonts-dejavu-core > /dev/null")
 # Node 22
-if not os.path.exists(f"{W}/node/bin/node"):
-    sh(f"curl -fsSL https://nodejs.org/dist/v22.12.0/node-v22.12.0-linux-x64.tar.xz | tar -xJ -C {W} && mv {W}/node-v22.12.0-linux-x64 {W}/node")
-os.environ["PATH"] = f"{W}/node/bin:" + os.environ["PATH"]
+if not os.path.exists("/tmp/node/bin/node"):
+    sh("curl -fsSL https://nodejs.org/dist/v22.12.0/node-v22.12.0-linux-x64.tar.xz | tar -xJ -C /tmp && mv /tmp/node-v22.12.0-linux-x64 /tmp/node")
+os.environ["PATH"] = "/tmp/node/bin:" + os.environ["PATH"]
 sh(f"cd {W}/repo/worker && npm ci --omit=dev --no-audit --no-fund")
-# Ses modeli (Kaggle'ın torch'u yerine modelin sabitlediği sürümler kurulur)
-sh(f"{sys.executable} -m pip install -q -r {W}/repo/worker/requirements.txt")
-# Kaggle'ın hazır torchvision'ı yeni kurulan torch 2.6 ile uyuşmuyor → transformers "LlamaModel" yüklenemiyor.
-# Eşleşen sürümü kur (torch 2.6.0 ↔ torchvision 0.21.0).
-sh(f"{sys.executable} -m pip install -q torchvision==0.21.0")
-# İş almadan önce modelin gerçekten yüklenebildiğini doğrula: kurulum bozuksa işleri boşuna düşürme
-sh(f'{sys.executable} -c "import torch; from chatterbox.mtl_tts import ChatterboxMultilingualTTS; print(\'torch\', torch.__version__, \'cuda\', torch.cuda.is_available())"')
-os.environ["PYTHON"] = sys.executable
+# Ses modeli Kaggle'ın Python 3.13'ünde çalışmıyor (transformers 4.46 uyumsuz, "LlamaModel" hatası).
+# uv ile yalıtılmış Python 3.11 ortamı kur: dizüstünde çalışan ortamın aynısı, Kaggle paketleriyle çakışmaz.
+sh("curl -LsSf https://astral.sh/uv/install.sh | sh")
+UV = os.path.expanduser("~/.local/bin/uv")
+VENV = "/tmp/tts-venv"
+if not os.path.exists(f"{VENV}/bin/python"):
+    sh(f"{UV} venv -q {VENV} --python 3.11")
+PY = f"{VENV}/bin/python"
+sh(f"{UV} pip install -q --python {PY} -r {W}/repo/worker/requirements.txt")
+# İş almadan önce modelin yüklenebildiğini doğrula (kurulum bozuksa işleri boşuna düşürme)
+sh(f'{PY} -c "import torch, chatterbox.mtl_tts; print(torch.__version__, torch.cuda.is_available())"')
+os.environ["PYTHON"] = PY
 t0 = time.time()
 r = subprocess.run(f"cd {W}/repo/worker && node render.mjs --loop", shell=True)
 print(f"worker bitti: kod {r.returncode}, {int(time.time() - t0)} sn", flush=True)
