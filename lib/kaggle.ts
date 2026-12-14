@@ -42,9 +42,10 @@ export async function kaggleSessionBusy(): Promise<{ busy: boolean; status: stri
     const r = await call<{ status?: string | number; failureMessage?: string }>("GetKernelSessionStatus", {
       userName: process.env.KAGGLE_USERNAME, kernelSlug: KERNEL_SLUG,
     });
-    const s = String(r.status ?? "").toUpperCase();
+    // Proto3 JSON varsayılan değeri (QUEUED = 0) hiç göndermez: alan yoksa oturum SIRADA demektir
+    const s = r.status === undefined || r.status === null || r.status === "" ? "QUEUED" : String(r.status).toUpperCase();
     const busy = /QUEUED|RUNNING|NEW_SCRIPT|CANCEL_REQUESTED/.test(s) || ["0", "1", "4", "6"].includes(s);
-    return { busy, status: s || "?", failure: r.failureMessage };
+    return { busy, status: s, failure: r.failureMessage };
   } catch (e) {
     // Betik hiç gönderilmediyse Kaggle 404 ya da 403 (kernels.get izni yok) döner: meşgul değil
     if (/404|not found|403|PERMISSION_DENIED/i.test((e as Error).message)) return { busy: false, status: "YOK" };
