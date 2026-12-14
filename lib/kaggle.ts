@@ -37,7 +37,7 @@ async function call<T>(method: string, body: Record<string, unknown>): Promise<T
 }
 
 /** Kaggle oturumu çalışıyor ya da sırada mı? (durum adı ya da sayı olarak gelebilir) */
-export async function kaggleSessionBusy(): Promise<{ busy: boolean; status: string; failure?: string }> {
+export async function kaggleSessionBusy(): Promise<{ busy: boolean; status: string; failure?: string; raw?: unknown }> {
   try {
     const r = await call<{ status?: string | number; failureMessage?: string }>("GetKernelSessionStatus", {
       userName: process.env.KAGGLE_USERNAME, kernelSlug: KERNEL_SLUG,
@@ -45,7 +45,7 @@ export async function kaggleSessionBusy(): Promise<{ busy: boolean; status: stri
     // Proto3 JSON varsayılan değeri (QUEUED = 0) hiç göndermez: alan yoksa oturum SIRADA demektir
     const s = r.status === undefined || r.status === null || r.status === "" ? "QUEUED" : String(r.status).toUpperCase();
     const busy = /QUEUED|RUNNING|NEW_SCRIPT|CANCEL_REQUESTED/.test(s) || ["0", "1", "4", "6"].includes(s);
-    return { busy, status: s, failure: r.failureMessage };
+    return { busy, status: s, failure: r.failureMessage, raw: r };
   } catch (e) {
     // Betik hiç gönderilmediyse Kaggle 404 ya da 403 (kernels.get izni yok) döner: meşgul değil
     if (/404|not found|403|PERMISSION_DENIED/i.test((e as Error).message)) return { busy: false, status: "YOK" };
@@ -147,7 +147,7 @@ export async function dispatchKaggleIfNeeded(): Promise<string | null> {
     // Canlı durumu ve günlüğün sonunu kaydet (sırada mı, kurulumda mı, nerede takıldı görülebilsin)
     const logTail = await kaggleLogTail(1500);
     await db().from("app_settings").upsert({
-      key: "kaggle_status", value: { at: new Date().toISOString(), status: st.status, log: logTail },
+      key: "kaggle_status", value: { at: new Date().toISOString(), status: st.status, raw: st.raw ?? null, log: logTail },
     });
     return `Kaggle çalışıyor (${st.status})`;
   }
