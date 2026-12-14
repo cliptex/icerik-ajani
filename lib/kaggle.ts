@@ -143,7 +143,14 @@ export async function dispatchKaggleIfNeeded(): Promise<string | null> {
   if (!count) return null;
 
   const st = await kaggleSessionBusy();
-  if (st.busy) return `Kaggle çalışıyor (${st.status})`;
+  if (st.busy) {
+    // Canlı durumu ve günlüğün sonunu kaydet (sırada mı, kurulumda mı, nerede takıldı görülebilsin)
+    const logTail = await kaggleLogTail(1500);
+    await db().from("app_settings").upsert({
+      key: "kaggle_status", value: { at: new Date().toISOString(), status: st.status, log: logTail },
+    });
+    return `Kaggle çalışıyor (${st.status})`;
+  }
   // Önceki oturum hatayla bittiyse günlüğünü sakla (panelden/DB'den sebebi görülebilsin)
   const prevLog = /ERROR|3/.test(st.status) ? await kaggleLogTail() : null;
 
