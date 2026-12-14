@@ -95,6 +95,11 @@ os.environ["PATH"] = f"{W}/node/bin:" + os.environ["PATH"]
 sh(f"cd {W}/repo/worker && npm ci --omit=dev --no-audit --no-fund")
 # Ses modeli (Kaggle'ın torch'u yerine modelin sabitlediği sürümler kurulur)
 sh(f"{sys.executable} -m pip install -q -r {W}/repo/worker/requirements.txt")
+# Kaggle'ın hazır torchvision'ı yeni kurulan torch 2.6 ile uyuşmuyor → transformers "LlamaModel" yüklenemiyor.
+# Eşleşen sürümü kur (torch 2.6.0 ↔ torchvision 0.21.0).
+sh(f"{sys.executable} -m pip install -q torchvision==0.21.0")
+# İş almadan önce modelin gerçekten yüklenebildiğini doğrula: kurulum bozuksa işleri boşuna düşürme
+sh(f'{sys.executable} -c "import torch; from chatterbox.mtl_tts import ChatterboxMultilingualTTS; print(\'torch\', torch.__version__, \'cuda\', torch.cuda.is_available())"')
 os.environ["PYTHON"] = sys.executable
 t0 = time.time()
 r = subprocess.run(f"cd {W}/repo/worker && node render.mjs --loop", shell=True)
