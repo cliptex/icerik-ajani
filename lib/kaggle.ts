@@ -143,11 +143,19 @@ export async function dispatchKaggleIfNeeded(): Promise<string | null> {
   if (!count) return null;
 
   const st = await kaggleSessionBusy();
-  if (st.busy) {
-    // Canlı durumu ve günlüğün sonunu kaydet (sırada mı, kurulumda mı, nerede takıldı görülebilsin)
+  const { data: lastRun } = await db().from("app_settings").select("value").eq("key", "kaggle_run").maybeSingle();
+  const run = (lastRun?.value ?? {}) as { at?: string; shapeless?: boolean };
+  const queuedMin = run.at ? (Date.now() - new Date(run.at).getTime()) / 60e3 : 0;
+  // 45 dk'dan uzun sırada kalan oturum: GPU tipi belirtmeden bir kez yeniden gönder (Kaggle seçsin)
+  const stuck = st.status === "QUEUED" && queuedMin > 45 && !run.shapeless;
+  if (st.busy && !stuck) {
+    // Canlı durumu, günlüğün sonunu ve GPU kotasını kaydet (sırada mı, kurulumda mı, nerede takıldı görülebilsin)
     const logTail = await kaggleLogTail(1500);
+    let quota: unknown = null;
+    try { quota = await call("GetAcceleratorQuotaStatistics", {}); } catch (e) { quota = (e as Error).message.slice(0, 200); }
     await db().from("app_settings").upsert({
-      key: "kaggle_status", value: { at: new Date().toISOString(), status: st.status, raw: st.raw ?? null, log: logTail },
+      key: "kaggle_status",
+      value: { at: new Date().toISOString(), status: st.status, raw: st.raw ?? null, queued_min: Math.round(queuedMin), quota, log: logTail },
     });
     return `Kaggle çalışıyor (${st.status})`;
   }
@@ -163,12 +171,12 @@ export async function dispatchKaggleIfNeeded(): Promise<string | null> {
     isPrivate: true,
     enableGpu: true,
     enableInternet: true,
-    machineShape: "NvidiaTeslaT4",
+    ...(stuck ? {} : { machineShape: "NvidiaTeslaT4" }),
   });
   if (res.error) throw new Error(`Kaggle gönderimi: ${res.error}`);
   await db().from("app_settings").upsert({
     key: "kaggle_run",
-    value: { at: new Date().toISOString(), version: res.versionNumber ?? null, queued_jobs: count, prev_status: st.status,
+    value: { at: new Date().toISOString(), version: res.versionNumber ?? null, queued_jobs: count, prev_status: st.status, shapeless: stuck,
       prev_failure: st.failure ?? null, prev_log: prevLog },
   });
   return `Kaggle başlatıldı (sürüm ${res.versionNumber ?? "?"}, ${count} iş)`;
