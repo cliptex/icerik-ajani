@@ -52,6 +52,24 @@ export async function kaggleSessionBusy(): Promise<{ busy: boolean; status: stri
   }
 }
 
+/** Son oturumun günlüğünün sonu (hata ayıklama için): satırlar JSON dizisi olarak gelir */
+export async function kaggleLogTail(chars = 3000): Promise<string | null> {
+  try {
+    const r = await call<{ log?: string }>("ListKernelSessionOutput", {
+      userName: process.env.KAGGLE_USERNAME, kernelSlug: KERNEL_SLUG,
+    });
+    if (!r.log) return null;
+    let text = r.log;
+    try {
+      const items = JSON.parse(r.log) as { data?: string }[];
+      text = items.map((i) => i.data ?? "").join("");
+    } catch { /* düz metin */ }
+    return text.slice(-chars);
+  } catch (e) {
+    return `günlük alınamadı: ${(e as Error).message.slice(0, 200)}`;
+  }
+}
+
 function pyStr(v: string | undefined): string {
   return JSON.stringify(v ?? "");
 }
@@ -120,6 +138,8 @@ export async function dispatchKaggleIfNeeded(): Promise<string | null> {
 
   const st = await kaggleSessionBusy();
   if (st.busy) return `Kaggle çalışıyor (${st.status})`;
+  // Önceki oturum hatayla bittiyse günlüğünü sakla (panelden/DB'den sebebi görülebilsin)
+  const prevLog = /ERROR|3/.test(st.status) ? await kaggleLogTail() : null;
 
   const res = await call<{ versionNumber?: number; error?: string; url?: string }>("SaveKernel", {
     slug: `${process.env.KAGGLE_USERNAME}/${KERNEL_SLUG}`,
@@ -135,7 +155,8 @@ export async function dispatchKaggleIfNeeded(): Promise<string | null> {
   if (res.error) throw new Error(`Kaggle gönderimi: ${res.error}`);
   await db().from("app_settings").upsert({
     key: "kaggle_run",
-    value: { at: new Date().toISOString(), version: res.versionNumber ?? null, queued_jobs: count, prev_status: st.status, prev_failure: st.failure ?? null },
+    value: { at: new Date().toISOString(), version: res.versionNumber ?? null, queued_jobs: count, prev_status: st.status,
+      prev_failure: st.failure ?? null, prev_log: prevLog },
   });
   return `Kaggle başlatıldı (sürüm ${res.versionNumber ?? "?"}, ${count} iş)`;
 }
