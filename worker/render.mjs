@@ -53,7 +53,9 @@ const FFPROBE = process.env.FFPROBE || "ffprobe";
 // cwd verilirse filtrelerdeki dosyalar (altyazı, yazı dosyası, concat listesi) çıplak adla verilir:
 // Windows'ta "C:\..." yollarındaki ':' ffmpeg filtre sözdizimini bozar.
 // Dizüstü ısınmasın: tüm ağır işler sınırlı iş parçacığıyla (WORKER_THREADS, varsayılan çekirdeklerin 1/4'ü, en az 2)
-const THREADS = String(Number(process.env.WORKER_THREADS) || Math.max(2, Math.floor(cpus().length / 4)));
+// Kaggle'da makine yalnızca bize ait: tüm çekirdekleri kullan; laptopta ısınmasın diye çeyreği
+const THREADS = String(Number(process.env.WORKER_THREADS) || (process.env.KAGGLE_KERNEL_RUN_TYPE || process.env.KAGGLE_URL_BASE
+  ? cpus().length : Math.max(2, Math.floor(cpus().length / 4))));
 const ffmpeg = (args, cwd) => {
   // -threads çıkış dosyası seçeneğidir: son argümanın (çıkış yolu) hemen önüne koy
   const a = [...args];

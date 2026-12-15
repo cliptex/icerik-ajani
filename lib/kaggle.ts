@@ -93,6 +93,7 @@ import os, subprocess, shutil, sys, time
 ${envLines}
 os.environ["MAX_UPLOAD_MB"] = "48"
 os.environ["TIME_BUDGET_MIN"] = "600"
+os.environ["TTS_COOLDOWN_SEC"] = "0"
 os.environ["IDLE_EXIT_MIN"] = "25"
 os.environ["WORKER_INTERVAL_SEC"] = "60"
 # Büyük dosyalar /tmp'de: /kaggle/working çıktı olarak kaydedilir, model/ortam orada şişirmesin
@@ -144,13 +145,17 @@ export async function dispatchKaggleIfNeeded(): Promise<string | null> {
 
   const { data: shapeRow } = await db().from("app_settings").select("value").eq("key", "kaggle_shape").maybeSingle();
   const shape = typeof shapeRow?.value === "string" ? shapeRow.value : "NvidiaTeslaT4";
+  // "cpu": GPU kuyruğu olmadan CPU oturumu (daha yavaş ama hemen başlar)
+  const cpu = shape.toLowerCase() === "cpu";
   const st = await kaggleSessionBusy();
   const { data: lastRun } = await db().from("app_settings").select("value").eq("key", "kaggle_run").maybeSingle();
-  const run = (lastRun?.value ?? {}) as { at?: string; shapeless?: boolean };
+  const run = (lastRun?.value ?? {}) as { at?: string; shapeless?: boolean; shape?: string | null };
   const queuedMin = run.at ? (Date.now() - new Date(run.at).getTime()) / 60e3 : 0;
   // 45 dk'dan uzun sırada kalan oturum: GPU tipi belirtmeden bir kez yeniden gönder (Kaggle seçsin)
-  const stuck = st.status === "QUEUED" && queuedMin > 45 && !run.shapeless;
-  if (st.busy && !stuck) {
+  const stuck = !cpu && st.status === "QUEUED" && queuedMin > 45 && !run.shapeless;
+  // Kipi CPU'ya alınmışken sırada bekleyen eski GPU sürümü varsa hemen CPU sürümü gönder
+  const switchToCpu = cpu && st.status === "QUEUED" && run.shape !== "cpu";
+  if (st.busy && !stuck && !switchToCpu) {
     // Canlı durumu, günlüğün sonunu ve GPU kotasını kaydet (sırada mı, kurulumda mı, nerede takıldı görülebilsin)
     const logTail = await kaggleLogTail(1500);
     let quota: unknown = null;
@@ -171,17 +176,17 @@ export async function dispatchKaggleIfNeeded(): Promise<string | null> {
     language: "python",
     kernelType: "script",
     isPrivate: true,
-    enableGpu: true,
+    enableGpu: !cpu,
     enableInternet: true,
     // İlk sürüm "en güncel ortam"da çalıştı; sonrakiler "orijinal ortama sabitli" gönderilip GPU'da hiç başlamadı
     dockerImagePinningType: "latest",
     // GPU tipi app_settings.kaggle_shape ile seçilebilir (ör. "NvidiaTeslaP100"); T4 kuyruğu tıkanırsa değiştirilir
-    ...(stuck ? {} : { machineShape: shape }),
+    ...(cpu || stuck ? {} : { machineShape: shape }),
   });
   if (res.error) throw new Error(`Kaggle gönderimi: ${res.error}`);
   await db().from("app_settings").upsert({
     key: "kaggle_run",
-    value: { at: new Date().toISOString(), version: res.versionNumber ?? null, queued_jobs: count, prev_status: st.status, shapeless: stuck, shape: stuck ? null : shape,
+    value: { at: new Date().toISOString(), version: res.versionNumber ?? null, queued_jobs: count, prev_status: st.status, shapeless: stuck, shape: cpu ? "cpu" : stuck ? null : shape,
       prev_failure: st.failure ?? null, prev_log: prevLog },
   });
   return `Kaggle başlatıldı (sürüm ${res.versionNumber ?? "?"}, ${count} iş)`;
