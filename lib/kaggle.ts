@@ -173,6 +173,8 @@ export async function dispatchKaggleIfNeeded(): Promise<string | null> {
     isPrivate: true,
     enableGpu: true,
     enableInternet: true,
+    // İlk sürüm "en güncel ortam"da çalıştı; sonrakiler "orijinal ortama sabitli" gönderilip GPU'da hiç başlamadı
+    dockerImagePinningType: "latest",
     // GPU tipi app_settings.kaggle_shape ile seçilebilir (ör. "NvidiaTeslaP100"); T4 kuyruğu tıkanırsa değiştirilir
     ...(stuck ? {} : { machineShape: shape }),
   });
