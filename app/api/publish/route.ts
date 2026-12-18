@@ -33,11 +33,14 @@ export const POST = handle(async (req) => {
 
   // Bölümler YouTube kurallarına göre doğrulanır (00:00, ≥3, ≥10 sn); geçersizse hiç eklenmez
   const chapters = validChapters(seo.chapters, job.duration_sec ?? undefined);
+  const credits = ((seo as { image_credits?: { title: string; author: string; license: string; source: string }[] }).image_credits ?? []).slice(0, 25);
   const description = [
     seo.description ?? "",
     !short && chapters.length ? "\n" + chapters.map((c) => `${c.time} ${c.label}`).join("\n") : "",
     seo.hashtags?.length ? "\n" + seo.hashtags.join(" ") : "",
     "\nStok görüntüler: Pexels / Pixabay",
+    // Wikimedia Commons lisansları (CC BY / BY-SA) atıf ister: eser adı, yazar, lisans, kaynak
+    credits.length ? "Fotoğraflar:\n" + credits.map((c) => `• ${c.title} — ${c.author} (${c.license}) ${c.source}`).join("\n") : "",
   ]
     .filter(Boolean)
     .join("\n")

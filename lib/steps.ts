@@ -138,6 +138,7 @@ const VisualsOut = z.object({
   plan: z.array(z.object({
     index: z.number().int(),
     queries: z.array(z.string()).min(1),
+    entities: z.array(z.string()).optional().default([]).transform((a) => a.map((x) => x.trim()).filter(Boolean).slice(0, 4)),
     on_screen_text: z.string().optional().default(""),
     mood: z.string().optional().default("calm"),
   })).min(1),

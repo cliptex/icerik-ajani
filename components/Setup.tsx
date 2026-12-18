@@ -35,6 +35,8 @@ export function setupItems(s: Status): Item[] {
       how: "Bilgisayarında 'Icerik Ajani Worker' penceresi açık olmalı (masaüstü kısayolu). Kurulum: worker\\windows\\kurulum.cmd"},
     { ok: !!s.worker?.pexels, required: false, title: "Stok video (Pixabay veya Pexels)",
       how: "pixabay.com/api/docs → giriş yap, sayfadaki 'key' değeri → worker klasöründeki .env dosyasında PIXABAY_API_KEY. Yoksa videolar düz arka planla çıkar." },
+    { ok: !!e.tmdb, required: false, title: "Dizi/film görselleri (TMDB, isteğe bağlı)",
+      how: "themoviedb.org → üye ol → Ayarlar → API → 'API Read Access Token' → Vercel ortam değişkeni TMDB_API_KEY. Yoksa yalnızca Wikimedia fotoğrafları + stok video kullanılır." },
       ];
 }
 

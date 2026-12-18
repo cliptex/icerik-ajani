@@ -87,6 +87,7 @@ export function kernelSource(): string {
     SUPABASE_SERVICE_ROLE_KEY: process.env.SUPABASE_SERVICE_ROLE_KEY,
     PIXABAY_API_KEY: process.env.PIXABAY_API_KEY,
     PEXELS_API_KEY: process.env.PEXELS_API_KEY,
+    TMDB_API_KEY: process.env.TMDB_API_KEY,
     YOUTUBE_UPLOAD_ENABLED: process.env.YOUTUBE_UPLOAD_ENABLED,
   };
   const envLines = Object.entries(env)

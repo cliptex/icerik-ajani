@@ -233,6 +233,89 @@ async function stockClipsLoose(queries, orientation, want, dir) {
   return files;
 }
 
+/* ───────────── gerçek fotoğraflar (Wikimedia Commons / TMDB) ─────────────
+ * Stok video konuyu genel anlatır; plan'daki `entities` (yer, kişi, eser, olay, dizi/film adı) için
+ * gerçek fotoğraf aranır ve Ken Burns hareketiyle araya konur. Commons serbest lisanslıdır (atıf gerekir);
+ * TMDB yalnızca TMDB_API_KEY verilmişse dizi/film afiş ve sahne görselleri için kullanılır. */
+
+const TMDB = process.env.TMDB_API_KEY;
+// Wikimedia, iletişim bilgili User-Agent ister; vermeyen istemcileri hız sınırına sokuyor
+const UA = "IcerikAjaniBot/1.0 (https://github.com/cliptex/icerik-ajani; YouTube video worker)";
+const usedImages = new Set();
+let imageCredits = [];
+const stripHtml = (x) => String(x || "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
+
+async function commonsImages(q, max = 2) {
+  const u = `https://commons.wikimedia.org/w/api.php?${new URLSearchParams({
+    action: "query", format: "json", generator: "search", gsrsearch: `${q} filetype:bitmap`, gsrnamespace: "6",
+    gsrlimit: "12", prop: "imageinfo", iiprop: "url|size|extmetadata|mime", iiurlwidth: "1920",
+  })}`;
+  const r = await fetch(u, { headers: { "User-Agent": UA } });
+  if (!r.ok) { log("commons", r.status, q); return []; }
+  const pages = Object.values((await r.json()).query?.pages || {}).sort((a, b) => (a.index ?? 0) - (b.index ?? 0));
+  const qw = q.toLowerCase().split(/\s+/).filter((w) => w.length > 2);
+  const out = [];
+  for (const pg of pages) {
+    const ii = pg.imageinfo?.[0];
+    if (!ii || !/jpeg|png|webp/.test(ii.mime || "")) continue;
+    if (Math.max(ii.width, ii.height) < 900) continue;          // küçük/ikon görseller olmasın
+    const md = ii.extmetadata || {};
+    const lic = stripHtml(md.LicenseShortName?.value);
+    if (!lic || /fair use|non-free/i.test(lic)) continue;
+    // başlıkta aranan ismin en az bir kelimesi geçsin (alakasız sonuçları ele)
+    const title = String(pg.title || "").toLowerCase();
+    if (qw.length && !qw.some((w) => title.includes(w))) continue;
+    if (usedImages.has(pg.title)) continue;
+    out.push({ id: pg.title, url: ii.thumburl || ii.url, credit: {
+      title: String(pg.title).replace(/^File:/, ""), author: stripHtml(md.Artist?.value).slice(0, 80) || "bilinmiyor",
+      license: lic, source: ii.descriptionurl } });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+async function tmdbImages(q, max = 3) {
+  if (!TMDB) return [];
+  const auth = TMDB.length > 40 ? { headers: { Authorization: `Bearer ${TMDB}` } } : {};
+  const key = TMDB.length > 40 ? "" : `&api_key=${TMDB}`;
+  const s = await fetch(`https://api.themoviedb.org/3/search/multi?query=${encodeURIComponent(q)}&language=tr-TR${key}`, auth);
+  if (!s.ok) { log("tmdb", s.status, q); return []; }
+  const hit = ((await s.json()).results || []).find((x) => x.media_type === "tv" || x.media_type === "movie");
+  if (!hit) return [];
+  const im = await fetch(`https://api.themoviedb.org/3/${hit.media_type}/${hit.id}/images?include_image_language=null,en,tr${key}`, auth);
+  if (!im.ok) return [];
+  const { backdrops = [], posters = [] } = await im.json();
+  const pick = [...backdrops.slice(0, max), ...posters.slice(0, 1)];
+  return pick.filter((x) => !usedImages.has(x.file_path)).slice(0, max).map((x) => ({
+    id: x.file_path, url: `https://image.tmdb.org/t/p/original${x.file_path}`,
+    credit: { title: hit.title || hit.name, author: "TMDB", license: "tanıtım görseli", source: `https://www.themoviedb.org/${hit.media_type}/${hit.id}` },
+  }));
+}
+
+/** Bölümün varlıkları için en fazla `want` gerçek fotoğraf indirir. */
+async function entityPhotos(entities, want, dir) {
+  const files = [];
+  for (const e of entities || []) {
+    if (files.length >= want) break;
+    let cands = [];
+    try { cands = [...await tmdbImages(e, 2), ...await commonsImages(e, 2)]; }
+    catch (err) { log("foto arama", e, err.message); continue; }
+    for (const c of cands) {
+      if (files.length >= want) break;
+      const dest = path.join(dir, `img-${usedImages.size}-${files.length}${/\.png$/i.test(c.url) ? ".png" : ".jpg"}`);
+      try {
+        const r = await fetch(c.url, { headers: { "User-Agent": UA } });
+        if (!r.ok) throw new Error(String(r.status));
+        await writeFile(dest, Buffer.from(await r.arrayBuffer()));
+        usedImages.add(c.id);
+        imageCredits.push(c.credit);
+        files.push({ file: dest, image: true });
+      } catch (err) { log("foto indirme", err.message); }
+    }
+  }
+  return files;
+}
+
 /* ───────────── altyazı (ASS) ───────────── */
 
 function assTime(t) {
@@ -292,7 +375,15 @@ async function buildSegmentVideo(seg, { w, h, orientation, dir, i }) {
   const out = path.join(dir, `seg-${i}.mp4`);
   const shotLen = orientation === "portrait" ? 3.5 : 5;
   const nShots = Math.max(1, Math.ceil(seg.dur / shotLen));
-  const clips = await stockClips(seg.queries, orientation, Math.min(nShots, 10), dir);
+  // Gerçek fotoğraflar (varsa) çekimlerin yaklaşık üçte biri: önce fotoğraf, sonra stok video, dönüşümlü
+  const wantPhotos = seg.entities?.length ? Math.min(4, Math.max(1, Math.round(nShots / 3))) : 0;
+  const photos = wantPhotos ? await entityPhotos(seg.entities, wantPhotos, dir) : [];
+  const stock = await stockClips(seg.queries, orientation, Math.max(1, Math.min(nShots, 10) - photos.length), dir);
+  const clips = [];
+  for (let a = 0, b = 0; a < photos.length || b < stock.length;) {
+    if (a < photos.length) clips.push({ ...photos[a++], dur: 6 });
+    if (b < stock.length) clips.push(stock[b++]);
+  }
 
   const shots = [];
   if (clips.length) {
@@ -307,10 +398,21 @@ async function buildSegmentVideo(seg, { w, h, orientation, dir, i }) {
       const base = pass === 0 ? 0.3 : c.dur / 2;
       const startAt = Math.max(0, Math.min(c.dur - len - 0.2, base + (pass > 1 ? (k * 1.7) % Math.max(1, c.dur - len) : 0)));
       const shot = path.join(dir, `shot-${i}-${k}.mp4`);
-      // yavaş zoom (Ken Burns) ile hareket
-      await ffmpeg(["-ss", startAt.toFixed(2), "-t", len.toFixed(3), "-i", c.file, "-an",
-        "-vf", vf(`,zoompan=z='min(zoom+0.0006,1.08)':d=1:s=${w}x${h}:fps=30`),
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-r", "30", shot]);
+      if (c.image) {
+        // Fotoğraf: bulanık arka plan üstünde tamamı görünür (yüz/afiş kırpılmasın) + yavaş yakınlaşma
+        const n = Math.max(1, Math.round(len * 30));
+        await ffmpeg(["-loop", "1", "-framerate", "30", "-t", len.toFixed(3), "-i", c.file, "-an", "-filter_complex",
+          `[0:v]scale=${w}:${h}:force_original_aspect_ratio=increase,crop=${w}:${h},boxblur=30:2,eq=brightness=-0.15[bg];` +
+          `[0:v]scale=${w}:${h}:force_original_aspect_ratio=decrease[fg];` +
+          `[bg][fg]overlay=(W-w)/2:(H-h)/2,setsar=1,zoompan=z='min(zoom+0.0007,1.10)':d=1:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${w}x${h}:fps=30,` +
+          `${MOOD[seg.mood] || MOOD.calm},format=yuv420p`,
+          "-frames:v", String(n), "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-r", "30", shot]);
+      } else {
+        // yavaş zoom (Ken Burns) ile hareket
+        await ffmpeg(["-ss", startAt.toFixed(2), "-t", len.toFixed(3), "-i", c.file, "-an",
+          "-vf", vf(`,zoompan=z='min(zoom+0.0006,1.08)':d=1:s=${w}x${h}:fps=30`),
+          "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-r", "30", shot]);
+      }
       shots.push(shot);
       remaining -= len; k++;
     }
@@ -425,16 +527,20 @@ async function renderLong(job, dir) {
       ...p,
       audioFile: await download(take.audio_path, path.join(dir, `in-${p.idx}${path.extname(take.audio_path)}`)),
       queries: vp.queries?.length ? vp.queries : ["cinematic landscape"],
+      entities: vp.entities || [],
       onScreen: vp.on_screen_text || "",
       mood: vp.mood || "calm",
     });
   }
+  imageCredits = [];
   const result = await renderVideo(segments, { vertical: false, dir, thumbText: script.seo?.thumbnail_text });
-  // Bölümleri GERÇEK ses sürelerinden yaz (SEO ajanı seslendirmeden önce tahminle yazmıştı)
+  // Bölümleri GERÇEK ses sürelerinden yaz (SEO ajanı seslendirmeden önce tahminle yazmıştı) + görsel atıfları
   try {
     const chapters = realChapters(segments, result.total);
-    if (chapters.length) {
-      const { error } = await sb.from("scripts").update({ seo: { ...(script.seo || {}), chapters } }).eq("id", script.id);
+    const patch = { ...(script.seo || {}), image_credits: imageCredits };
+    if (chapters.length) patch.chapters = chapters;
+    {
+      const { error } = await sb.from("scripts").update({ seo: patch }).eq("id", script.id);
       if (error) log(`bölümler kaydedilemedi: ${error.message}`); else log(`bölümler: ${chapters.length} adet`);
     }
   } catch (e) { log(`bölüm hesabı atlandı: ${e.message}`); } // best-effort: video yine de teslim edilir
@@ -466,9 +572,16 @@ async function renderShort(job, dir) {
     idx: 0, heading: short.title, text: short.text,
     audioFile: await download(short.audio_path, path.join(dir, `in-short${path.extname(short.audio_path)}`)),
     queries: short.broll_queries?.length ? short.broll_queries : fallback,
+    entities: [...new Set((script?.visual_plan || []).flatMap((v) => v.entities || []))].slice(0, 4),
     onScreen: short.on_screen_text || "", mood: "energetic",
   }];
-  return renderVideo(segments, { vertical: true, dir, thumbText: short.seo?.thumbnail_text });
+  imageCredits = [];
+  const result = await renderVideo(segments, { vertical: true, dir, thumbText: short.seo?.thumbnail_text });
+  if (imageCredits.length) {
+    const { error } = await sb.from("shorts").update({ seo: { ...(short.seo || {}), image_credits: imageCredits } }).eq("id", short.id);
+    if (error) log(`görsel atıfları kaydedilemedi: ${error.message}`); // best-effort
+  }
+  return result;
 }
 
 /* ───────────── seslendirme (kendi sesinden klon, Chatterbox) ───────────── */

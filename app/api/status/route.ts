@@ -28,6 +28,7 @@ export async function GET() {
       groq: env("GROQ_API_KEY"),
       anthropic: env("ANTHROPIC_API_KEY"),
       tavily: env("TAVILY_API_KEY"),
+      tmdb: env("TMDB_API_KEY"),
       cron: env("CRON_SECRET"),
       panel_password: env("PANEL_PASSWORD"),
       elevenlabs: env("ELEVENLABS_API_KEY"),
