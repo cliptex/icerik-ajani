@@ -129,6 +129,45 @@ def trim_artifacts(wav: "torch.Tensor", sr: int) -> "torch.Tensor":
     return y.unsqueeze(0)
 
 
+def compress_gaps(wav: "torch.Tensor", sr: int, max_gap: float = 0.6, keep: float = 0.3) -> "torch.Tensor":
+    """Model bazen cümle içinde 5-10 sn'lik hışırtılı duraklama üretir. Konuşmanın ~18 dB altında kalan
+    max_gap'ten uzun bölümler `keep` saniyeye indirilir (ortası atılır, kenarlarda yumuşak geçiş)."""
+    x = wav.squeeze(0)
+    n = x.shape[0]
+    frame, hop = int(sr * 0.02), int(sr * 0.01)
+    if n < frame * 4:
+        return wav
+    rms = x.unfold(0, frame, hop).pow(2).mean(dim=1).sqrt()
+    speech = torch.quantile(rms, 0.9).item()
+    if speech <= 1e-5:
+        return wav
+    quiet = (rms < speech * 0.12).tolist()
+    out, pos, i = [], 0, 0
+    min_frames = int(max_gap / 0.01)
+    while i < len(quiet):
+        if not quiet[i]:
+            i += 1
+            continue
+        j = i
+        while j < len(quiet) and quiet[j]:
+            j += 1
+        if j - i >= min_frames:
+            a, b = i * hop, min(n, j * hop)
+            half = int(sr * keep / 2)
+            out.append(x[pos:a + half])
+            tail = x[b - half:b].clone()
+            fade = min(int(sr * 0.02), tail.shape[0])
+            if fade > 0:
+                tail[:fade] *= torch.linspace(0, 1, fade)
+            out.append(tail)
+            pos = b
+        i = j
+    if not out:
+        return wav
+    out.append(x[pos:])
+    return torch.cat(out).unsqueeze(0)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ref", required=True)
@@ -166,7 +205,7 @@ def main():
                 cfg_weight=0.4,     # biraz daha sakin tempo
                 temperature=0.7,
             )
-            pieces.append(trim_artifacts(wav.cpu(), model.sr))
+            pieces.append(compress_gaps(trim_artifacts(wav.cpu(), model.sr), model.sr))
             pieces.append(pause)
             if COOLDOWN_SEC > 0:
                 time.sleep(COOLDOWN_SEC)
