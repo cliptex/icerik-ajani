@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { validChapters } from "@/lib/youtube-rules";
 import { z } from "zod";
 import { db } from "@/lib/supabase";
 import { getScript, getShort, handle, HttpError, readJson } from "@/lib/http";
@@ -30,9 +31,11 @@ export const POST = handle(async (req) => {
   const seo = (short ? short.seo : script.seo) as Partial<Seo>;
   if (!seo?.titles?.length) throw new HttpError("Önce SEO ajanını çalıştır", 409);
 
+  // Bölümler YouTube kurallarına göre doğrulanır (00:00, ≥3, ≥10 sn); geçersizse hiç eklenmez
+  const chapters = validChapters(seo.chapters, job.duration_sec ?? undefined);
   const description = [
     seo.description ?? "",
-    seo.chapters?.length && !short ? "\n" + seo.chapters.map((c) => `${c.time} ${c.label}`).join("\n") : "",
+    !short && chapters.length ? "\n" + chapters.map((c) => `${c.time} ${c.label}`).join("\n") : "",
     seo.hashtags?.length ? "\n" + seo.hashtags.join(" ") : "",
     "\nStok görüntüler: Pexels / Pixabay",
   ]

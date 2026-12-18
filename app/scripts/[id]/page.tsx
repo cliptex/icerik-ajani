@@ -206,6 +206,8 @@ export default function ScriptWorkspace() {
           <>
             {seo.titles.map((t, i) => <div key={i}>{i === 0 ? "★ " : "· "}{t}</div>)}
             {seo.thumbnail_text && <div className="small" style={{ marginTop: 6 }}>Kapak yazısı: <b>{seo.thumbnail_text}</b></div>}
+            {(seo as { lint?: string[] }).lint?.map((l) => <div key={l} className="small" style={{ color: "var(--warn, #b26a00)" }}>⚠ {l}</div>)}
+            {seo.chapters?.length ? <div className="small" style={{ marginTop: 4 }}>Bölümler: {seo.chapters.map((c) => `${c.time} ${c.label}`).join(" · ")}</div> : null}
             <details style={{ marginTop: 6 }}>
               <summary className="small">Açıklama ve etiketler</summary>
               <pre className="script">{seo.description}</pre>

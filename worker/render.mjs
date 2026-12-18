@@ -407,7 +407,33 @@ async function renderLong(job, dir) {
       mood: vp.mood || "calm",
     });
   }
-  return renderVideo(segments, { vertical: false, dir, thumbText: script.seo?.thumbnail_text });
+  const result = await renderVideo(segments, { vertical: false, dir, thumbText: script.seo?.thumbnail_text });
+  // Bölümleri GERÇEK ses sürelerinden yaz (SEO ajanı seslendirmeden önce tahminle yazmıştı)
+  try {
+    const chapters = realChapters(segments, result.total);
+    if (chapters.length) {
+      const { error } = await sb.from("scripts").update({ seo: { ...(script.seo || {}), chapters } }).eq("id", script.id);
+      if (error) log(`bölümler kaydedilemedi: ${error.message}`); else log(`bölümler: ${chapters.length} adet`);
+    }
+  } catch (e) { log(`bölüm hesabı atlandı: ${e.message}`); } // best-effort: video yine de teslim edilir
+  return result;
+}
+
+/** YouTube kuralları: ilk 00:00, en az 3 bölüm, her biri ≥10 sn; kısa bölüm öncekine katılır. */
+function realChapters(segments, total) {
+  const mmss = (t) => { t = Math.round(t); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), x = t % 60;
+    return h ? `${h}:${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}` : `${String(m).padStart(2, "0")}:${String(x).padStart(2, "0")}`; };
+  let t = 0;
+  const raw = segments.map((s) => { const c = { sec: t, label: s.idx === -1 ? "Giriş" : String(s.heading || "").trim() }; t += s.dur; return c; });
+  const out = [];
+  for (const c of raw) {
+    if (!c.label) continue;
+    if (!out.length) { out.push({ ...c, sec: 0 }); continue; }
+    if (c.sec - out[out.length - 1].sec < 10) continue;
+    out.push(c);
+  }
+  if (out.length && total - out[out.length - 1].sec < 10) out.pop();
+  return out.length >= 3 ? out.map((c) => ({ time: mmss(c.sec), label: c.label.slice(0, 60) })) : [];
 }
 
 async function renderShort(job, dir) {
@@ -418,7 +444,7 @@ async function renderShort(job, dir) {
     idx: 0, heading: short.title, text: short.text,
     audioFile: await download(short.audio_path, path.join(dir, `in-short${path.extname(short.audio_path)}`)),
     queries: short.broll_queries?.length ? short.broll_queries : fallback,
-    onScreen: "", mood: "energetic",
+    onScreen: short.on_screen_text || "", mood: "energetic",
   }];
   return renderVideo(segments, { vertical: true, dir, thumbText: short.seo?.thumbnail_text });
 }

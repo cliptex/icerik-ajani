@@ -1,4 +1,5 @@
 import "server-only";
+import { lintSeo } from "./youtube-rules";
 import { z } from "zod";
 import { runAgent } from "./agent";
 import { db, must } from "./supabase";
@@ -169,6 +170,7 @@ const ShortsOut = z.object({
   shorts: z.array(z.object({
     title: z.string().min(3),
     hook: z.string().default(""),
+    on_screen_text: z.string().optional(),
     text: z.string().min(20),
     duration_sec: z.coerce.number().int().optional(),
     broll_queries: z.array(z.string()).default([]),
@@ -192,6 +194,7 @@ export async function stepShorts(scriptId: string, count = 3) {
     .insert(
       data.shorts.slice(0, count).map((s) => ({
         script_id: script.id, topic_id: script.topic_id, title: s.title.slice(0, 100), hook: s.hook, text: s.text,
+        on_screen_text: s.on_screen_text?.trim().split(/\s+/).slice(0, 5).join(" ") || null,
         duration_sec: s.duration_sec ?? Math.round(s.text.split(/\s+/).length / 2.3),
         broll_queries: s.broll_queries.slice(0, 5),
       }))
@@ -242,7 +245,7 @@ export async function stepSeoLong(scriptId: string) {
     schema: SeoOut,
     maxTokens: 5000,
   });
-  const { error } = await db().from("scripts").update({ seo: data }).eq("id", script.id);
+  const { error } = await db().from("scripts").update({ seo: lintSeo(data, "long") }).eq("id", script.id);
   if (error) throw new Error(error.message);
   return { seo: data, usage };
 }
@@ -260,7 +263,7 @@ export async function stepSeoShort(shortId: string) {
     maxTokens: 4000,
     webSearch: false, // short SEO'su için aramaya gerek yok, kotayı koru
   });
-  const { error } = await db().from("shorts").update({ seo: data }).eq("id", short.id);
+  const { error } = await db().from("shorts").update({ seo: lintSeo(data, "short") }).eq("id", short.id);
   if (error) throw new Error(error.message);
   return { seo: data, usage };
 }
