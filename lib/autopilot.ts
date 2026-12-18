@@ -99,6 +99,21 @@ export async function advanceOnce(): Promise<StepResult> {
       .eq("status", "ready").like("notes", "%Ses profili olmadığı için%"), "sesi bekleyen paketleri geri alma");
   }
 
+  /* 0) "Seslendirme başarısız" diye hazıra düşen konu sonradan seslendirildiyse videoya devam etsin */
+  {
+    const { data: stale } = await db().from("topics").select("id").eq("status", "ready").like("notes", "⚠ Otomatik seslendirme%");
+    for (const t of stale ?? []) {
+      const s = await latestScript(t.id);
+      if (!s) continue;
+      const { data: vj } = await db().from("render_jobs").select("status").eq("kind", "voice").eq("script_id", s.id)
+        .order("created_at", { ascending: false }).limit(1);
+      if (vj?.[0] && vj[0].status !== "failed") {
+        await must(db().from("topics").update({ status: "scripted", notes: "🎙 Seslendirme yeniden denendi; video hattına alındı" })
+          .eq("id", t.id), "konuyu hatta geri alma");
+      }
+    }
+  }
+
   /* 1) Senaryosu yazılmış konuyu paket haline getir */
   for (const t of await topicsIn("scripted", true)) {
     const s = await latestScript(t.id);
