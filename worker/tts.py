@@ -228,11 +228,40 @@ def asr_clean(wav: "torch.Tensor", sr: int, text: str):
     sim = difflib.SequenceMatcher(None, "".join(exp), "".join(got[:end_i + 1])).ratio()
     start = max(0.0, words[0].start - 0.08)
     end = min(len(x) / sr, words[end_i].end + 0.18)
+    # Araya giren mırıltı: harf düzeyinde hizalamada metinle neredeyse hiç örtüşmeyen kelimeler.
+    # Whisper gerçek kelimeyi de yanlış yazabildiği için yalnızca ≥3 kelimelik ya da ≥1 sn'lik
+    # kesintisiz "örtüşmeyen" dizi atılır (tek tük yanlış duyulan kelime kalır).
+    exp_s = "".join(exp)
+    got_s, owner = "", []
+    for i in range(end_i + 1):
+        got_s += got[i]
+        owner += [i] * len(got[i])
+    hit = [0] * (end_i + 1)
+    for blk in difflib.SequenceMatcher(None, exp_s, got_s, autojunk=False).get_matching_blocks():
+        if blk.size >= 3:   # 1-2 harflik tesadüfi eşleşmeler sayılmaz
+            for k in range(blk.b, blk.b + blk.size):
+                hit[owner[k]] += 1
+    exp_set = set(exp)
+
+    def looks_real(wd: str) -> bool:   # metindeki herhangi bir kelimeye benziyor mu (yanlış duyulmuş gerçek kelime)
+        return any(difflib.SequenceMatcher(None, wd, e).ratio() >= 0.5 for e in exp_set)
+
+    bad = [i for i in range(end_i + 1) if got[i] and hit[i] / len(got[i]) < 0.34 and not looks_real(got[i])]
+    drop, run = set(), []
+    for i in bad + [None]:
+        if run and (i is None or i != run[-1] + 1):
+            if len(run) >= 3 or words[run[-1]].end - words[run[0]].start >= 1.0:
+                drop.update(run)
+            run = []
+        if i is not None:
+            run.append(i)
     # Kelimeler arası 0,8 sn'den uzun boşluk → 0,3 sn (boşluktaki mırıltı/hışırtı gider)
     spans, cur_s = [], start
     prev_end = start
     for i in range(end_i + 1):
         w = words[i]
+        if i in drop:
+            continue
         if w.start - prev_end > 0.8:
             spans.append((cur_s, prev_end + 0.15))
             cur_s = w.start - 0.15
@@ -316,6 +345,31 @@ def _is_corrupt_cache_error(e: BaseException) -> bool:
     tb = "".join(traceback.format_exception(type(e), e, e.__traceback__))
     return isinstance(e, (pickle.UnpicklingError, EOFError)) and "numba" in tb
 
+
+def clean_existing(jobs_path: str, out_dir: str):
+    """Hazır ses dosyalarını yeniden seslendirmeden temizler (eski kayıtlar için render öncesi)."""
+    import soundfile as sf_
+    jobs = json.load(open(jobs_path, encoding="utf-8"))
+    os.makedirs(out_dir, exist_ok=True)
+    for job in jobs:
+        x, sr = sf_.read(job["audio"], dtype="float32", always_2d=False)
+        if x.ndim > 1:
+            x = x.mean(axis=1)
+        text = spell_acronyms(normalize_tr(apply_lexicon(job["text"], job.get("lex"))))
+        y, sim = asr_clean(torch.from_numpy(x).unsqueeze(0), sr, text)
+        y = compress_gaps(y, sr)
+        sf_.write(os.path.join(out_dir, f"{job['id']}.wav"), y.squeeze(0).numpy(), sr, subtype="PCM_16")
+        print(f"[clean] {job['id']}: {len(x) / sr:.1f} → {y.shape[1] / sr:.1f} sn (benzerlik {sim:.2f})", flush=True)
+
+
+if __name__ == "__main__" and "--clean" in sys.argv:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--clean", action="store_true")
+    ap.add_argument("--jobs", required=True)
+    ap.add_argument("--out", required=True)
+    a = ap.parse_args()
+    clean_existing(a.jobs, a.out)
+    sys.exit(0)
 
 if __name__ == "__main__":
     try:

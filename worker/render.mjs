@@ -532,6 +532,7 @@ async function renderLong(job, dir) {
       mood: vp.mood || "calm",
     });
   }
+  await asrCleanSegments(segments, dir, script.pronunciations);
   imageCredits = [];
   const result = await renderVideo(segments, { vertical: false, dir, thumbText: script.seo?.thumbnail_text });
   // Bölümleri GERÇEK ses sürelerinden yaz (SEO ajanı seslendirmeden önce tahminle yazmıştı) + görsel atıfları
@@ -566,7 +567,7 @@ function realChapters(segments, total) {
 
 async function renderShort(job, dir) {
   const { data: short } = await sb.from("shorts").select("*").eq("id", job.short_id).single();
-  const { data: script } = await sb.from("scripts").select("visual_plan, seo").eq("id", short.script_id).single();
+  const { data: script } = await sb.from("scripts").select("visual_plan, seo, pronunciations").eq("id", short.script_id).single();
   const fallback = (script?.visual_plan || []).flatMap((v) => v.queries).slice(0, 4);
   const segments = [{
     idx: 0, heading: short.title, text: short.text,
@@ -575,6 +576,7 @@ async function renderShort(job, dir) {
     entities: [...new Set((script?.visual_plan || []).flatMap((v) => v.entities || []))].slice(0, 4),
     onScreen: short.on_screen_text || "", mood: "energetic",
   }];
+  await asrCleanSegments(segments, dir, script?.pronunciations);
   imageCredits = [];
   const result = await renderVideo(segments, { vertical: true, dir, thumbText: short.seo?.thumbnail_text });
   if (imageCredits.length) {
@@ -616,6 +618,35 @@ function cleanForSpeech(t) {
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, "")
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/**
+ * Hazır ses kayıtlarını render öncesi Whisper'la temizler (eski seslendirmelerdeki son/ara mırıltı).
+ * Yalnızca Kaggle'da (dizüstü bu yükte kapanıyordu). Başarısız olursa özgün sesle devam edilir.
+ */
+async function asrCleanSegments(segments, dir, lex) {
+  if (!ON_KAGGLE && process.env.ASR_CLEAN !== "1") return;
+  const jobsFile = path.join(dir, "clean-jobs.json");
+  const outDir = path.join(dir, "clean-out");
+  const jobs = segments.map((sg, k) => ({ id: `c${k}`, audio: sg.audioFile, text: sg.text || "", lex: lex || {} }))
+    .filter((j) => j.text.trim());
+  if (!jobs.length) return;
+  await writeFile(jobsFile, JSON.stringify(jobs));
+  const ok = await new Promise((resolve) => {
+    const p = spawn(PY, [path.join(HERE, "tts.py"), "--clean", "--jobs", jobsFile, "--out", outDir],
+      { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, PYTHONIOENCODING: "utf-8", TQDM_DISABLE: "1",
+        OMP_NUM_THREADS: THREADS, MKL_NUM_THREADS: THREADS } });
+    let err = "";
+    p.stdout.on("data", (d) => String(d).split(/\r|\n/).filter((l) => l.startsWith("[clean]")).forEach((l) => log(l)));
+    p.stderr.on("data", (d) => { err = (err + String(d)).slice(-3000); });
+    p.on("close", (code) => { if (code !== 0) log(`ses temizleme atlandı: ${err.split("\n").slice(-3).join(" ")}`); resolve(code === 0); });
+    p.on("error", () => resolve(false));
+  });
+  if (!ok) return;
+  for (const j of jobs) {
+    const f = path.join(outDir, `${j.id}.wav`);
+    try { await stat(f); segments[Number(j.id.slice(1))].audioFile = f; } catch { /* bu parça temizlenemedi */ }
+  }
 }
 
 async function runTts(ref, items, dir) {
