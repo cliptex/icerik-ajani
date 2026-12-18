@@ -117,7 +117,8 @@ sh(f"cd {W}/repo/worker && npm ci --omit=dev --no-audit --no-fund")
 # Ses modeli Kaggle'ın Python 3.13'ünde çalışmıyor (transformers 4.46 uyumsuz, "LlamaModel" hatası).
 # uv ile yalıtılmış Python 3.11 ortamı kur: dizüstünde çalışan ortamın aynısı, Kaggle paketleriyle çakışmaz.
 sh("curl -LsSf https://astral.sh/uv/install.sh | sh")
-UV = os.path.expanduser("~/.local/bin/uv")
+# Kurulum yeri imaja göre değişiyor (~/.local/bin ya da /usr/local/bin): PATH'ten bul
+UV = shutil.which("uv") or next((p for p in [os.path.expanduser("~/.local/bin/uv"), "/usr/local/bin/uv", os.path.expanduser("~/.cargo/bin/uv")] if os.path.exists(p)), "uv")
 VENV = "/tmp/tts-venv"
 if not os.path.exists(f"{VENV}/bin/python"):
     sh(f"{UV} venv -q {VENV} --python 3.11")
