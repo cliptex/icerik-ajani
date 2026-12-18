@@ -150,7 +150,7 @@ export async function dispatchKaggleIfNeeded(): Promise<string | null> {
   const cpu = shape.toLowerCase() === "cpu";
   const st = await kaggleSessionBusy();
   const { data: lastRun } = await db().from("app_settings").select("value").eq("key", "kaggle_run").maybeSingle();
-  const run = (lastRun?.value ?? {}) as { at?: string; shapeless?: boolean; shape?: string | null };
+  const run = (lastRun?.value ?? {}) as { at?: string; shapeless?: boolean; shape?: string | null; err_streak?: number };
   const queuedMin = run.at ? (Date.now() - new Date(run.at).getTime()) / 60e3 : 0;
   // 45 dk'dan uzun sırada kalan oturum: GPU tipi belirtmeden bir kez yeniden gönder (Kaggle seçsin)
   const stuck = !cpu && st.status === "QUEUED" && queuedMin > 45 && !run.shapeless;
@@ -168,7 +168,11 @@ export async function dispatchKaggleIfNeeded(): Promise<string | null> {
     return `Kaggle çalışıyor (${st.status})`;
   }
   // Önceki oturum hatayla bittiyse günlüğünü sakla (panelden/DB'den sebebi görülebilsin)
-  const prevLog = /ERROR|3/.test(st.status) ? await kaggleLogTail() : null;
+  const failed = /ERROR|3/.test(st.status);
+  const prevLog = failed ? await kaggleLogTail() : null;
+  // Art arda 3 hatadan sonra 6 saat bekle: kurulum hatası varsa her yarım saatte boşuna sürüm üretmesin
+  const errStreak = failed ? (run.err_streak ?? 0) + 1 : 0;
+  if (errStreak > 3 && queuedMin < 360) return `Kaggle art arda hata verdi (${errStreak - 1}); bekleniyor`;
 
   const res = await call<{ versionNumber?: number; error?: string; url?: string }>("SaveKernel", {
     slug: `${process.env.KAGGLE_USERNAME}/${KERNEL_SLUG}`,
@@ -188,7 +192,7 @@ export async function dispatchKaggleIfNeeded(): Promise<string | null> {
   await db().from("app_settings").upsert({
     key: "kaggle_run",
     value: { at: new Date().toISOString(), version: res.versionNumber ?? null, queued_jobs: count, prev_status: st.status, shapeless: stuck, shape: cpu ? "cpu" : stuck ? null : shape,
-      prev_failure: st.failure ?? null, prev_log: prevLog },
+      prev_failure: st.failure ?? null, prev_log: prevLog, err_streak: errStreak },
   });
   return `Kaggle başlatıldı (sürüm ${res.versionNumber ?? "?"}, ${count} iş)`;
 }
