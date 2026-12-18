@@ -89,7 +89,7 @@ export async function advanceOnce(): Promise<StepResult> {
   const topicsIn = async (status: string, newestFirst = false) => {
     const { data } = await db().from("topics").select("id, channel_id, title, notes, auto_errors, status")
       .in("channel_id", chIds).eq("status", status).lt("auto_errors", MAX_AUTO_ERRORS)
-      .order("approved_at", { ascending: !newestFirst, nullsFirst: false }).limit(newestFirst ? 20 : 5);
+      .order("approved_at", { ascending: !newestFirst, nullsFirst: false }).limit(newestFirst ? 100 : 5); // seslendirme kuyruğu birikince eski konular dışarıda kalmasın
     return data ?? [];
   };
 
