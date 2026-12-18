@@ -133,8 +133,13 @@ sh(f"{UV} pip install -q --python {PY} -r {W}/repo/worker/requirements.txt")
 sh(f'{PY} -c "import torch, chatterbox.mtl_tts; print(torch.__version__, torch.cuda.is_available())"')
 os.environ["PYTHON"] = PY
 t0 = time.time()
-r = subprocess.run(f"cd {W}/repo/worker && node render.mjs --loop", shell=True)
-print(f"worker bitti: kod {r.returncode}, {int(time.time() - t0)} sn", flush=True)
+# Worker kod güncellenince 0 ile çıkar: süre kaldıkça yeniden başlat (bağımlılık değiştiyse yeniden kur)
+while True:
+    r = subprocess.run(f"cd {W}/repo/worker && npm ci --omit=dev --no-audit --no-fund -s && node render.mjs --loop", shell=True)
+    print(f"worker bitti: kod {r.returncode}, {int(time.time() - t0)} sn", flush=True)
+    if r.returncode != 0 or time.time() - t0 > 540 * 60:
+        break
+    subprocess.run(f"{UV} pip install -q --python {PY} -r {W}/repo/worker/requirements.txt", shell=True)
 shutil.rmtree(f"{W}/repo", ignore_errors=True)
 `;
 }

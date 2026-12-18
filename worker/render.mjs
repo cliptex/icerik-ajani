@@ -64,6 +64,20 @@ const ffmpeg = (args, cwd) => {
 };
 const B = (p) => path.basename(p);
 
+/**
+ * Konuşma seviyesi (dB): 50 ms'lik pencerelerin RMS değerlerinin 90. yüzdeliği.
+ * Ortalama kullanılmaz — uzun hışırtılı boşluklar ortalamayı aşağı çekip eşiği bozuyordu.
+ */
+async function speechDb(file, dir) {
+  const meta = path.join(dir, `rms-${path.basename(file)}.txt`);
+  await run(FFMPEG, ["-hide_banner", "-loglevel", "error", "-i", file, "-af",
+    `aresample=48000,asetnsamples=n=2400:p=0,astats=metadata=1:reset=1,ametadata=print:key=lavfi.astats.Overall.RMS_level:file=${B(meta)}`,
+    "-f", "null", "-"], { cwd: dir });
+  const vals = (await readFile(meta, "utf8")).split("\n").filter((l) => l.includes("RMS_level"))
+    .map((l) => Number(l.split("=")[1])).filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+  return vals.length ? vals[Math.floor(vals.length * 0.9)] : null;
+}
+
 async function duration(file) {
   const out = await run(FFPROBE, ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]);
   return Number(out.trim());
@@ -333,8 +347,16 @@ async function renderVideo(segments, { vertical, dir, thumbText }) {
   // 1) sesleri normalize et, süreleri ölç
   for (const [i, seg] of segments.entries()) {
     const wav = path.join(dir, `a-${i}.wav`);
+    // Chatterbox bazen cümle aralarında 5-10 sn'lik hışırtılı boşluk üretiyor:
+    // hafif gürültü azaltma → konuşmanın ~20 dB altındaki, 0,6 sn'den uzun kısımları 0,3 sn'ye indir
+    // (doğal nefes payı kalır) → baş/son kırp. Eşik sesin kendi seviyesine göre: sabit eşik ya hışırtıyı kaçırır ya fısıltıyı keser.
+    let rms = null;
+    try { rms = await speechDb(seg.audioFile, dir); } catch { /* ölçülemezse varsayılan eşik */ }
+    const gap = rms === null ? -42 : Math.max(-55, Math.min(-30, Math.round(rms - 22)));
     await ffmpeg(["-i", seg.audioFile, "-ac", "1", "-ar", "48000",
-      "-af", "silenceremove=start_periods=1:start_threshold=-50dB,areverse,silenceremove=start_periods=1:start_threshold=-50dB,areverse,apad=pad_dur=0.35",
+      "-af", "highpass=f=70,afftdn=nr=10:nf=-45:tn=1," +
+        `silenceremove=stop_periods=-1:stop_duration=0.6:stop_threshold=${gap}dB:stop_silence=0.3:detection=rms,` +
+        "silenceremove=start_periods=1:start_threshold=-50dB,areverse,silenceremove=start_periods=1:start_threshold=-50dB,areverse,apad=pad_dur=0.35",
       wav]);
     seg.wav = wav;
     seg.dur = await duration(wav);
@@ -702,6 +724,17 @@ const ON_KAGGLE = Boolean(process.env.KAGGLE_KERNEL_RUN_TYPE || process.env.KAGG
 // Kaggle'da kuyruk bu kadar dakika boş kalırsa çık (GPU kotası boşa harcanmasın)
 const IDLE_EXIT_MS = Number(process.env.IDLE_EXIT_MIN || (ON_KAGGLE ? 25 : 0)) * 60e3;
 
+// Kaggle oturumu saatlerce sürer: repo'yu 10 dk'da bir güncelle ki düzeltmeler yeni oturumu beklemeden devreye girsin
+let lastPull = Date.now();
+async function pullIfDue() {
+  if (Date.now() - lastPull < 10 * 60e3) return;
+  lastPull = Date.now();
+  await new Promise((resolve) => {
+    const p = spawn("git", ["-C", path.join(HERE, ".."), "pull", "--ff-only", "-q"], { stdio: "ignore" });
+    p.on("close", resolve); p.on("error", resolve); // best-effort: çekemezse eski kodla devam
+  });
+}
+
 async function runOnce(runStarted = Date.now()) {
   // Panelde "worker son çalışma" göstermek için
   await sb.from("app_settings").upsert({
@@ -721,6 +754,7 @@ async function runOnce(runStarted = Date.now()) {
     }
   }
   while (Date.now() - runStarted < TIME_BUDGET_MS) {
+    if (ON_KAGGLE) await pullIfDue();
     if (await codeChanged()) break;
     const { data, error } = await sb.rpc("claim_render_job");
     if (error) throw new Error(`claim: ${error.message}`);
@@ -903,8 +937,9 @@ async function main() {
   };
   for (;;) {
     try { await runOnce(); } catch (e) { log("tur hatası:", e.message); }
+    if (ON_KAGGLE) await pullIfDue();
     if (await codeChanged()) { log("worker kodu güncellendi, yeniden başlatılıyor"); process.exit(0); }
-    if (IDLE_EXIT_MS && Date.now() - lastWorkAt > IDLE_EXIT_MS) { log("kuyruk boş, çıkılıyor"); process.exit(0); }
+    if (IDLE_EXIT_MS && Date.now() - lastWorkAt > IDLE_EXIT_MS) { log("kuyruk boş, çıkılıyor"); process.exit(4); } // 4: Kaggle döngüsü yeniden başlatmasın
     await sleep(every);
   }
 }
