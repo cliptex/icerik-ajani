@@ -489,12 +489,25 @@ async function runTts(ref, items, dir) {
   await writeFile(jobsFile, JSON.stringify(items));
   await new Promise((resolve, reject) => {
     const p = spawn(PY, [path.join(HERE, "tts.py"), "--ref", ref, "--jobs", jobsFile, "--out", outDir, "--lang", "tr"],
-      { stdio: ["ignore", "inherit", "pipe"],
+      { stdio: ["ignore", "pipe", "pipe"],
         env: { ...process.env, TQDM_DISABLE: "1", HF_HUB_DISABLE_PROGRESS_BARS: "1", PYTHONIOENCODING: "utf-8",
           // torch.set_num_threads tek başına yetmiyor: OpenMP/MKL/OpenBLAS/numba kendi havuzlarını açıyordu (%100 CPU)
           TTS_THREADS: THREADS, OMP_NUM_THREADS: THREADS, MKL_NUM_THREADS: THREADS, OPENBLAS_NUM_THREADS: THREADS,
           NUMEXPR_NUM_THREADS: THREADS, NUMBA_NUM_THREADS: THREADS, VECLIB_MAXIMUM_THREADS: THREADS } });
     let err = "";
+    // İlerleme satırlarını panele/DB'ye yaz: tüm bölümler tek seferde üretildiği için aksi halde saatlerce iz yok
+    p.stdout.on("data", (d) => {
+      for (const line of String(d).split(/\r|\n/)) {
+        const l = line.trim();
+        if (!l) continue;
+        log(l);
+        if (l.startsWith("[tts]")) {
+          // best-effort: ilerleme kaydı başarısız olsa da seslendirme sürer
+          sb.from("app_settings").upsert({ key: "tts_progress", value: { at: new Date().toISOString(), total: items.length, line: l.slice(0, 200) } })
+            .then(({ error }) => { if (error) log(`ilerleme yazılamadı: ${error.message}`); });
+        }
+      }
+    });
     p.stderr.on("data", (d) => {
       const text = String(d);
       err = (err + text).slice(-8000);   // sadece son kısmı tut (bellek şişmesin)
