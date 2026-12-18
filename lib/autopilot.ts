@@ -108,7 +108,7 @@ export async function advanceOnce(): Promise<StepResult> {
       const { data: vj } = await db().from("render_jobs").select("status").eq("kind", "voice").eq("script_id", s.id)
         .order("created_at", { ascending: false }).limit(1);
       if (vj?.[0] && vj[0].status !== "failed") {
-        await must(db().from("topics").update({ status: "scripted", notes: "🎙 Seslendirme yeniden denendi; video hattına alındı" })
+        await must(db().from("topics").update({ status: "scripted", auto_errors: 0, notes: "🎙 Seslendirme yeniden denendi; video hattına alındı" })
           .eq("id", t.id), "konuyu hatta geri alma");
       }
     }
