@@ -2,7 +2,7 @@ import "server-only";
 import { db, must } from "./supabase";
 import { researchTopics } from "./pipeline";
 import {
-  stepEditor, stepRisk, stepScript, stepSeoLong, stepSeoShort, stepShorts, stepVerify, stepVisuals,
+  stepEditor, stepPronounce, stepRisk, stepScript, stepSeoLong, stepSeoShort, stepShorts, stepVerify, stepVisuals,
 } from "./steps";
 import type { Channel, FullScript } from "./types";
 import { enqueueVoice, getVoiceProfile } from "./voice";
@@ -168,6 +168,17 @@ export async function advanceOnce(): Promise<StepResult> {
         status: "rejected", notes: `🤖 ${s.version} denemede risk düşürülemedi: ${risk.summary ?? ""}`.slice(0, 1000),
       }).eq("id", t.id), "riskli konuyu eleme");
       return { idle: false, action: "Riskli konu elendi", topic_id: t.id, channel: ch };
+    }
+    // Seslendirme öncesi yabancı isim/kısaltma okunuşları (IMDb → ay em di bi). Ses zaten bittiyse gereksiz.
+    if ((s as { pronunciations?: unknown }).pronunciations == null) {
+      const { data: vj } = await db().from("render_jobs").select("status").eq("kind", "voice").eq("script_id", s.id)
+        .order("created_at", { ascending: false }).limit(1);
+      if (!vj?.[0] || vj[0].status === "queued") {
+        return onTopic(t.id, ch, "Okunuşlar çıkarılıyor", async () => {
+          const r = await stepPronounce(s.id);
+          return `${Object.keys(r.pronunciations).length} ifade`;
+        });
+      }
     }
     // Risk tamam → (ses profili varsa) senin sesinle seslendir → videoları render et → hazır
     const media = await advanceMedia(t, s, ch, risk, ch_);

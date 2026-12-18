@@ -563,14 +563,20 @@ async function processVoice(job, dir) {
     ({ data: shorts } = await sb.from("shorts").select("id, text, audio_path").eq("script_id", script.id));
     for (const sh of shorts || []) if (!sh.audio_path) items.push({ id: `short_${sh.id}`, text: cleanForSpeech(sh.text) });
   } else if (job.short_id) {
-    const { data: sh } = await sb.from("shorts").select("id, text").eq("id", job.short_id).single();
+    const { data: sh } = await sb.from("shorts").select("id, text, script_id").eq("id", job.short_id).single();
     items.push({ id: `short_${sh.id}`, text: cleanForSpeech(sh.text) });
+    if (sh.script_id) ({ data: script } = await sb.from("scripts").select("pronunciations").eq("id", sh.script_id).single());
   } else {
     items.push({ id: "test", text: "Merhaba, bu benim sesimle üretilmiş bir deneme kaydı. Bugün sizlere çok ilginç bir konuyu anlatacağım, hazırsanız başlayalım." });
   }
 
   if (!items.length) { log("seslendirilecek bir şey yok"); return { total: 0 }; }
   log(`${items.length} parça seslendirilecek`);
+  // Okunuş sözlüğü: panelden genel ayar (app_settings.pronunciations) + senaryoya özel (Okunuş ajanı)
+  const { data: lexRow } = await sb.from("app_settings").select("value").eq("key", "pronunciations").maybeSingle();
+  const lex = { ...(lexRow?.value && typeof lexRow.value === "object" ? lexRow.value : {}), ...(script?.pronunciations || {}) };
+  for (const it of items) it.lex = lex;
+  if (Object.keys(lex).length) log(`okunuş sözlüğü: ${Object.keys(lex).length} ifade`);
   const outDir = await runTts(ref, items, dir);
 
   let total = 0;

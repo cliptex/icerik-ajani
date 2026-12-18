@@ -9,7 +9,7 @@ import { geminiGenerate } from "./gemini";
 import type { Recency } from "./websearch";
 import { groqConfigured, groqGenerate } from "./openai-compat";
 
-export type AgentName = "research" | "verify" | "script" | "shorts" | "seo" | "risk" | "visuals" | "editor";
+export type AgentName = "research" | "verify" | "script" | "shorts" | "seo" | "risk" | "visuals" | "editor" | "pronounce";
 
 // Sağlayıcı: LLM_PROVIDER=gemini|anthropic. Boşsa hangi anahtar varsa o (önce Anthropic).
 let _anthropic: Anthropic | null = null;

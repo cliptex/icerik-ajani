@@ -304,6 +304,28 @@ export async function stepRisk(scriptId: string) {
   return { risk: data, usage };
 }
 
+/* ───────────── okunuş (seslendirme öncesi) ───────────── */
+
+const PronounceOut = z.object({ pronunciations: z.record(z.string(), z.string()).default({}) });
+
+/** Yabancı isim/kısaltmaların Türkçe okunuşunu çıkarır; yalnızca seslendirmeye uygulanır (altyazı değişmez). */
+export async function stepPronounce(scriptId: string) {
+  const script = await getScript(scriptId);
+  const channel = await getChannel(script.channel_id);
+  const { data: shorts } = await db().from("shorts").select("text").eq("script_id", script.id);
+  const text = [script.hook ?? "", script.full_text ?? "", ...(shorts ?? []).map((x) => x.text)].join("\n\n");
+  const { data, usage } = await runAgent({
+    agent: "pronounce", channel, topicId: script.topic_id,
+    input: { text }, schema: PronounceOut, maxTokens: 3000, webSearch: false,
+  });
+  // Metinde gerçekten geçen, makul uzunluktaki anahtarlar kalsın (model uydurmasın / tüm cümleyi yazmasın)
+  const clean = Object.fromEntries(Object.entries(data.pronunciations)
+    .filter(([k, v]) => k.trim().length >= 2 && k.length <= 60 && v.trim() && v.length <= 80 && text.includes(k))
+    .map(([k, v]) => [k.trim(), v.trim()]));
+  await must(db().from("scripts").update({ pronunciations: clean }).eq("id", script.id), "okunuş kaydı");
+  return { pronunciations: clean, usage };
+}
+
 /* ───────────── editör (konu seçimi) ───────────── */
 
 const EditorOut = z.object({

@@ -55,6 +55,7 @@ NUMBA_CACHE = os.environ.get("NUMBA_CACHE_DIR") or os.path.join(
 os.environ["NUMBA_CACHE_DIR"] = NUMBA_CACHE
 
 from tr_numbers import normalize_tr  # noqa: E402
+from tr_lexicon import apply_lexicon, spell_acronyms  # noqa: E402
 import torch  # noqa: E402
 
 # Dizüstünde ses üretimi tüm çekirdekleri saatlerce %100 kullanınca makine ısınıp aniden kapanıyordu
@@ -192,7 +193,8 @@ def main():
 
     for job in jobs:
         # rakamları okunuşa çevir (model "2026", "%15", "9." okuyamıyor)
-        chunks = split_text(normalize_tr(job["text"]))
+        # önce yabancı isim/kısaltma okunuşları (IMDb → ay em di bi), sonra sayılar, en son kalan kısaltmalar harf harf
+        chunks = split_text(spell_acronyms(normalize_tr(apply_lexicon(job["text"], job.get("lex")))))
         if not chunks:
             continue
         t1 = time.time()
