@@ -574,7 +574,10 @@ async function processVoice(job, dir) {
   log(`${items.length} parça seslendirilecek`);
   // Okunuş sözlüğü: panelden genel ayar (app_settings.pronunciations) + senaryoya özel (Okunuş ajanı)
   const { data: lexRow } = await sb.from("app_settings").select("value").eq("key", "pronunciations").maybeSingle();
-  const lex = { ...(lexRow?.value && typeof lexRow.value === "object" ? lexRow.value : {}), ...(script?.pronunciations || {}) };
+  // Sayı içeren ya da noktalı kısaltmalar (M.Ö., "PHerc. 1667") sayı/kısaltma normalleştiricisine kalsın: model "me ö" gibi bozuk okunuş verebiliyor
+  const fromScript = Object.fromEntries(Object.entries(script?.pronunciations || {})
+    .filter(([k, v]) => !/\d|\./.test(k) && String(v).trim() && String(v).toLocaleLowerCase("tr") !== k.toLocaleLowerCase("tr")));
+  const lex = { ...(lexRow?.value && typeof lexRow.value === "object" ? lexRow.value : {}), ...fromScript };
   for (const it of items) it.lex = lex;
   if (Object.keys(lex).length) log(`okunuş sözlüğü: ${Object.keys(lex).length} ifade`);
   const outDir = await runTts(ref, items, dir);

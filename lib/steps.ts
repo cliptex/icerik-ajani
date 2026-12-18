@@ -320,7 +320,8 @@ export async function stepPronounce(scriptId: string) {
   });
   // Metinde gerçekten geçen, makul uzunluktaki anahtarlar kalsın (model uydurmasın / tüm cümleyi yazmasın)
   const clean = Object.fromEntries(Object.entries(data.pronunciations)
-    .filter(([k, v]) => k.trim().length >= 2 && k.length <= 60 && v.trim() && v.length <= 80 && text.includes(k))
+    .filter(([k, v]) => k.trim().length >= 2 && k.length <= 60 && v.trim() && v.length <= 80 && text.includes(k)
+      && !/\d|\./.test(k) && v.toLocaleLowerCase("tr") !== k.toLocaleLowerCase("tr"))
     .map(([k, v]) => [k.trim(), v.trim()]));
   await must(db().from("scripts").update({ pronunciations: clean }).eq("id", script.id), "okunuş kaydı");
   return { pronunciations: clean, usage };
