@@ -169,6 +169,87 @@ def compress_gaps(wav: "torch.Tensor", sr: int, max_gap: float = 0.6, keep: floa
     return torch.cat(out).unsqueeze(0)
 
 
+# ───────────── Whisper denetimi ─────────────
+# Chatterbox bazen metin bittikten sonra ya da duraklamada konuşma yüksekliğinde anlamsız mırıltı üretir;
+# enerjiye bakan filtreler bunu yakalayamaz. Her parça Whisper ile dinlenir: metnin son kelimesinden
+# sonrası kesilir, kelimeler arası uzun boşluklar kısaltılır, metne hiç benzemeyen parça yeniden üretilir.
+_ASR = None
+
+
+def _asr():
+    global _ASR
+    if _ASR is None and os.environ.get("TTS_ASR", "1") != "0":
+        try:
+            from faster_whisper import WhisperModel
+            _ASR = WhisperModel(os.environ.get("TTS_ASR_MODEL", "small"), device="cpu", compute_type="int8",
+                                cpu_threads=max(1, os.cpu_count() or 2))
+            print("[tts] whisper denetimi açık", flush=True)
+        except Exception as e:  # kurulamazsa eski enerji filtresiyle devam
+            print(f"[tts] whisper yüklenemedi, denetimsiz devam: {e}", file=sys.stderr, flush=True)
+            _ASR = False
+    return _ASR or None
+
+
+def _norm_words(t: str) -> list[str]:
+    t = t.replace("I", "ı").replace("İ", "i").lower()
+    return re.findall(r"[a-zçğıöşüâîû0-9]+", t)
+
+
+def asr_clean(wav: "torch.Tensor", sr: int, text: str):
+    """(temiz_ses, benzerlik 0..1) döner. Whisper yoksa (ses, 1.0)."""
+    asr = _asr()
+    if asr is None:
+        return wav, 1.0
+    import difflib
+    import numpy as np
+    x = wav.squeeze(0)
+    # Whisper 16 kHz bekler
+    x16 = torch.nn.functional.interpolate(x.view(1, 1, -1), scale_factor=16000 / sr, mode="linear", align_corners=False).view(-1)
+    segs, _ = asr.transcribe(x16.numpy().astype(np.float32), language="tr", word_timestamps=True,
+                             beam_size=1, vad_filter=False, condition_on_previous_text=False)
+    words = [w for sg in segs for w in (sg.words or [])]
+    if not words:
+        return wav, 0.0
+    exp = _norm_words(text)
+    got = [(_norm_words(w.word) or [""])[0] for w in words]
+    # Beklenen son kelimeye en iyi uyan transkript kelimesi (son 6 içinde) → orada bitir
+    last = exp[-1] if exp else ""
+    end_i = len(words) - 1
+    if last:
+        best, best_r = None, 0.0
+        for i in range(len(words) - 1, max(-1, len(words) - 7), -1):
+            r = difflib.SequenceMatcher(None, last, got[i]).ratio()
+            if r > best_r + 1e-6:
+                best, best_r = i, r
+        if best is not None and best_r >= 0.6:
+            end_i = best
+    # benzerlik yalnızca kesilen kısma göre (sondaki mırıltı zaten atılıyor, cezalandırma)
+    # harf düzeyinde: Whisper'ın yazım hatalarına (ek, ünlü) toleranslı
+    sim = difflib.SequenceMatcher(None, "".join(exp), "".join(got[:end_i + 1])).ratio()
+    start = max(0.0, words[0].start - 0.08)
+    end = min(len(x) / sr, words[end_i].end + 0.18)
+    # Kelimeler arası 0,8 sn'den uzun boşluk → 0,3 sn (boşluktaki mırıltı/hışırtı gider)
+    spans, cur_s = [], start
+    prev_end = start
+    for i in range(end_i + 1):
+        w = words[i]
+        if w.start - prev_end > 0.8:
+            spans.append((cur_s, prev_end + 0.15))
+            cur_s = w.start - 0.15
+        prev_end = max(prev_end, w.end)
+    spans.append((cur_s, end))
+    parts = []
+    for a, b in spans:
+        seg = x[int(a * sr):int(b * sr)].clone()
+        f = min(int(sr * 0.02), seg.shape[0] // 4)
+        if f > 0:
+            seg[:f] *= torch.linspace(0, 1, f)
+            seg[-f:] *= torch.linspace(1, 0, f)
+        parts.append(seg)
+    y = torch.cat(parts) if parts else x
+    return y.unsqueeze(0), sim
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ref", required=True)
@@ -200,14 +281,22 @@ def main():
         t1 = time.time()
         pieces = []
         for i, chunk in enumerate(chunks):
-            wav = model.generate(
-                chunk,
-                language_id=args.lang,
-                exaggeration=0.5,   # doğal anlatım
-                cfg_weight=0.4,     # biraz daha sakin tempo
-                temperature=0.7,
-            )
-            pieces.append(compress_gaps(trim_artifacts(wav.cpu(), model.sr), model.sr))
+            best, best_sim = None, -1.0
+            for attempt in range(3):   # metne benzemeyen (mırıltılı/eksik) parça en fazla 2 kez yeniden üretilir
+                wav = model.generate(
+                    chunk,
+                    language_id=args.lang,
+                    exaggeration=0.5,   # doğal anlatım
+                    cfg_weight=0.4,     # biraz daha sakin tempo
+                    temperature=0.7 if attempt == 0 else 0.55,
+                )
+                clean, sim = asr_clean(trim_artifacts(wav.cpu(), model.sr), model.sr, chunk)
+                if sim > best_sim:
+                    best, best_sim = clean, sim
+                if sim >= 0.6:
+                    break
+                print(f"[tts] parça {i + 1}: metne benzerlik {sim:.2f}, yeniden üretiliyor", flush=True)
+            pieces.append(compress_gaps(best, model.sr))
             pieces.append(pause)
             if COOLDOWN_SEC > 0:
                 time.sleep(COOLDOWN_SEC)

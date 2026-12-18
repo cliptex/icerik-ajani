@@ -1052,10 +1052,12 @@ async function main() {
   const every = Number(process.env.WORKER_INTERVAL_SEC || 120) * 1000;
   log(`worker sürekli modda; ${every / 1000} sn'de bir kuyruğa bakılacak. Kapatmak için pencereyi kapat.`);
   // Kod güncellenince (render.mjs) kendini kapat: çalıştırıcı (calistir.ps1) 30 sn sonra yeni sürümle açar
-  const self = fileURLToPath(import.meta.url);
-  const startedMtime = (await stat(self)).mtimeMs;
+  // render.mjs yanında bağımlılık listesi de izlenir: yeni paket (ör. faster-whisper) yeniden kurulum ister
+  const watched = [fileURLToPath(import.meta.url), path.join(HERE, "requirements.txt"), path.join(HERE, "package.json")];
+  const mtimes = async () => (await Promise.all(watched.map((f) => stat(f).then((x) => x.mtimeMs).catch(() => 0)))).join(",");
+  const startedMtime = await mtimes();
   codeChanged = async () => {
-    try { return (await stat(self)).mtimeMs !== startedMtime; } catch { return false; }
+    try { return (await mtimes()) !== startedMtime; } catch { return false; }
   };
   for (;;) {
     try { await runOnce(); } catch (e) { log("tur hatası:", e.message); }
