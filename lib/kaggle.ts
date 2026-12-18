@@ -37,10 +37,15 @@ async function call<T>(method: string, body: Record<string, unknown>): Promise<T
 }
 
 /** Kaggle oturumu çalışıyor ya da sırada mı? (durum adı ya da sayı olarak gelebilir) */
-export async function kaggleSessionBusy(): Promise<{ busy: boolean; status: string; failure?: string; raw?: unknown }> {
+/** n. paralel işçinin betik adı: 1 → icerik-ajani-worker, 2 → icerik-ajani-worker-2 */
+const slugOf = (n: number) => (n <= 1 ? KERNEL_SLUG : `${KERNEL_SLUG}-${n}`);
+const titleOf = (n: number) => (n <= 1 ? KERNEL_TITLE : `${KERNEL_TITLE} ${n}`);
+const keyOf = (base: string, n: number) => (n <= 1 ? base : `${base}_${n}`);
+
+export async function kaggleSessionBusy(n = 1): Promise<{ busy: boolean; status: string; failure?: string; raw?: unknown }> {
   try {
     const r = await call<{ status?: string | number; failureMessage?: string }>("GetKernelSessionStatus", {
-      userName: process.env.KAGGLE_USERNAME, kernelSlug: KERNEL_SLUG,
+      userName: process.env.KAGGLE_USERNAME, kernelSlug: slugOf(n),
     });
     // Proto3 JSON varsayılan değeri (QUEUED = 0) hiç göndermez: alan yoksa oturum SIRADA demektir
     const s = r.status === undefined || r.status === null || r.status === "" ? "QUEUED" : String(r.status).toUpperCase();
@@ -54,10 +59,10 @@ export async function kaggleSessionBusy(): Promise<{ busy: boolean; status: stri
 }
 
 /** Son oturumun günlüğünün sonu (hata ayıklama için): satırlar JSON dizisi olarak gelir */
-export async function kaggleLogTail(chars = 3000): Promise<string | null> {
+export async function kaggleLogTail(chars = 3000, n = 1): Promise<string | null> {
   try {
     const r = await call<{ log?: string }>("ListKernelSessionOutput", {
-      userName: process.env.KAGGLE_USERNAME, kernelSlug: KERNEL_SLUG,
+      userName: process.env.KAGGLE_USERNAME, kernelSlug: slugOf(n),
     });
     if (!r.log) return null;
     let text = r.log;
@@ -134,7 +139,11 @@ shutil.rmtree(f"{W}/repo", ignore_errors=True)
 `;
 }
 
-/** Kuyrukta iş varsa ve Kaggle boştaysa worker'ı başlatır. Otomatik pilotun her turunda çağrılır. */
+/**
+ * Kuyrukta iş varsa ve Kaggle boştaysa worker'ları başlatır. Otomatik pilotun her turunda çağrılır.
+ * CPU'da seslendirme yavaş (~12× gerçek zaman) olduğundan app_settings.kaggle_workers (varsayılan 2)
+ * kadar paralel betik çalıştırılır; işler claim_render_job ile kilitli alındığından çakışmaz.
+ */
 export async function dispatchKaggleIfNeeded(): Promise<string | null> {
   if (!kaggleConfigured()) return null;
   const { data: mode } = await db().from("app_settings").select("value").eq("key", "worker_mode").maybeSingle();
@@ -144,12 +153,27 @@ export async function dispatchKaggleIfNeeded(): Promise<string | null> {
     .eq("status", "queued").lt("attempts", 3);
   if (!count) return null;
 
+  const { data: wRow } = await db().from("app_settings").select("value").eq("key", "kaggle_workers").maybeSingle();
+  const workers = Math.min(4, Math.max(1, Number(wRow?.value) || 2));
+  const out: string[] = [];
+  let busyCount = 0;
+  for (let n = 1; n <= workers; n++) {
+    // Kuyrukta bekleyen iş sayısından fazla YENİ işçi açma (boştaki işçi 25 dk sonra kendini kapatır)
+    if (n > 1 && n - 1 - busyCount >= count) break;
+    const r = await dispatchOne(n, count);
+    if (r.busy) busyCount += 1;
+    out.push(`#${n}: ${r.msg}`);
+  }
+  return out.join(" | ");
+}
+
+async function dispatchOne(n: number, count: number): Promise<{ busy: boolean; msg: string }> {
   const { data: shapeRow } = await db().from("app_settings").select("value").eq("key", "kaggle_shape").maybeSingle();
   const shape = typeof shapeRow?.value === "string" ? shapeRow.value : "NvidiaTeslaT4";
   // "cpu": GPU kuyruğu olmadan CPU oturumu (daha yavaş ama hemen başlar)
   const cpu = shape.toLowerCase() === "cpu";
-  const st = await kaggleSessionBusy();
-  const { data: lastRun } = await db().from("app_settings").select("value").eq("key", "kaggle_run").maybeSingle();
+  const st = await kaggleSessionBusy(n);
+  const { data: lastRun } = await db().from("app_settings").select("value").eq("key", keyOf("kaggle_run", n)).maybeSingle();
   const run = (lastRun?.value ?? {}) as { at?: string; shapeless?: boolean; shape?: string | null; err_streak?: number };
   const queuedMin = run.at ? (Date.now() - new Date(run.at).getTime()) / 60e3 : 0;
   // 45 dk'dan uzun sırada kalan oturum: GPU tipi belirtmeden bir kez yeniden gönder (Kaggle seçsin)
@@ -158,25 +182,25 @@ export async function dispatchKaggleIfNeeded(): Promise<string | null> {
   const switchToCpu = cpu && st.status === "QUEUED" && run.shape !== "cpu";
   if (st.busy && !stuck && !switchToCpu) {
     // Canlı durumu, günlüğün sonunu ve GPU kotasını kaydet (sırada mı, kurulumda mı, nerede takıldı görülebilsin)
-    const logTail = await kaggleLogTail(1500);
+    const logTail = await kaggleLogTail(1500, n);
     let quota: unknown = null;
     try { quota = await call("GetAcceleratorQuotaStatistics", {}); } catch (e) { quota = (e as Error).message.slice(0, 200); }
     await db().from("app_settings").upsert({
-      key: "kaggle_status",
+      key: keyOf("kaggle_status", n),
       value: { at: new Date().toISOString(), status: st.status, raw: st.raw ?? null, queued_min: Math.round(queuedMin), quota, log: logTail },
     });
-    return `Kaggle çalışıyor (${st.status})`;
+    return { busy: true, msg: `Kaggle çalışıyor (${st.status})` };
   }
   // Önceki oturum hatayla bittiyse günlüğünü sakla (panelden/DB'den sebebi görülebilsin)
   const failed = /ERROR|3/.test(st.status);
-  const prevLog = failed ? await kaggleLogTail() : null;
+  const prevLog = failed ? await kaggleLogTail(3000, n) : null;
   // Art arda 3 hatadan sonra 6 saat bekle: kurulum hatası varsa her yarım saatte boşuna sürüm üretmesin
   const errStreak = failed ? (run.err_streak ?? 0) + 1 : 0;
-  if (errStreak > 3 && queuedMin < 360) return `Kaggle art arda hata verdi (${errStreak - 1}); bekleniyor`;
+  if (errStreak > 3 && queuedMin < 360) return { busy: false, msg: `Kaggle art arda hata verdi (${errStreak - 1}); bekleniyor` };
 
   const res = await call<{ versionNumber?: number; error?: string; url?: string }>("SaveKernel", {
-    slug: `${process.env.KAGGLE_USERNAME}/${KERNEL_SLUG}`,
-    newTitle: KERNEL_TITLE,
+    slug: `${process.env.KAGGLE_USERNAME}/${slugOf(n)}`,
+    newTitle: titleOf(n),
     text: kernelSource(),
     language: "python",
     kernelType: "script",
@@ -190,9 +214,9 @@ export async function dispatchKaggleIfNeeded(): Promise<string | null> {
   });
   if (res.error) throw new Error(`Kaggle gönderimi: ${res.error}`);
   await db().from("app_settings").upsert({
-    key: "kaggle_run",
+    key: keyOf("kaggle_run", n),
     value: { at: new Date().toISOString(), version: res.versionNumber ?? null, queued_jobs: count, prev_status: st.status, shapeless: stuck, shape: cpu ? "cpu" : stuck ? null : shape,
       prev_failure: st.failure ?? null, prev_log: prevLog, err_streak: errStreak },
   });
-  return `Kaggle başlatıldı (sürüm ${res.versionNumber ?? "?"}, ${count} iş)`;
+  return { busy: true, msg: `Kaggle başlatıldı (sürüm ${res.versionNumber ?? "?"}, ${count} iş)` };
 }
