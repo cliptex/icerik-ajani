@@ -52,7 +52,8 @@ export function lintSeo<T extends SeoLike>(seo: T, kind: "long" | "short"): T {
   if (top) {
     if (top.length > DESKTOP) lint.push(`Başlık ${top.length} karakter — masaüstü aramada ${DESKTOP}'tan sonrası kesilir`);
     if (words(top).some((w) => VAGUE.has(w))) lint.push("Başlıkta belirsiz sıfat var — sayı, isim ya da tarih daha güçlü");
-    if (top.length > MOBILE) lint.push(`Mobil akışta ilk ${MOBILE} karakter görünür: "${top.slice(0, MOBILE)}…"`);
+    // Mobil akış ilk ~40 karakteri gösterir: konu (sayı/isim) o kısımda yoksa uyar
+    if (top.length > MOBILE && !/[\d\p{Lu}]/u.test(top.slice(1, MOBILE))) lint.push(`Mobil akışta yalnızca ilk ${MOBILE} karakter görünür — ana vaadi öne al`);
   }
 
   let thumb = (seo.thumbnail_text ?? "").replace(/\s+/g, " ").trim();
