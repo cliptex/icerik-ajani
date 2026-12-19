@@ -66,8 +66,8 @@ export const GET = handle(async () => {
   const queued = jobs.filter((j) => j.status === "queued");
   const tts = settings.tts_progress as { at?: string; line?: string } | undefined;
   const workers = [1, 2].map((n) => {
-    const st = settings[n === 1 ? "kaggle_status" : "kaggle_status_2"] as { status?: string; at?: string } | undefined;
-    return { n, status: st?.status ?? "—", checked_min: ago(st?.at) };
+    const st = settings[n === 1 ? "kaggle_status" : "kaggle_status_2"] as { status?: string; raw?: { status?: string }; at?: string } | undefined;
+    return { n, status: st?.raw?.status ?? st?.status ?? "—", checked_min: ago(st?.at) };
   });
   const media = {
     workers,
