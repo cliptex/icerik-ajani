@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/components/api";
+import { AgentsBoard, NotifyButton } from "@/components/Agents";
 import { SetupChecklist, useStatus } from "@/components/Setup";
 import type { Channel, Claim, Script, Topic, TopicStatus } from "@/lib/types";
 
@@ -126,6 +127,15 @@ export default function Panel() {
       else throw new Error("Bu konunun henüz senaryosu yok");
     });
 
+  const publish = (t: Topic, action: "plan" | "unplan" | "uploaded") => {
+    if (action === "uploaded" && !confirm(`“${t.title}” YouTube'a yüklendi mi?\n\nVideo, short, kapak ve ses dosyaları silinecek; konu “Yayında”ya geçecek.`)) return;
+    return run(t.id, async () => {
+      await api(`/api/topics/${t.id}`, { method: "PATCH", body: JSON.stringify({ action }) });
+      notify(action === "plan" ? "Bugün yüklenecek — hatırlatma gelecek" : action === "uploaded" ? "Yüklendi: dosyalar silindi" : "Yükleme planı kaldırıldı");
+      await load();
+    });
+  };
+
   const decide = (t: Topic, action: "approve" | "reject" | "reset") =>
     run(t.id, async () => {
       await api(`/api/topics/${t.id}`, { method: "PATCH", body: JSON.stringify({ action }) });
@@ -150,6 +160,7 @@ export default function Panel() {
               Her 30 dakikada kendiliğinden çalışır.
             </div>
           </div>
+          <NotifyButton />
           <button className="primary big" disabled={auto.running} onClick={runAuto}>
             {auto.running ? "Çalışıyor…" : "▶ Şimdi çalıştır"}
           </button>
@@ -174,6 +185,8 @@ export default function Panel() {
           </details>
         )}
       </section>
+
+      <AgentsBoard />
 
       {/* Kanal seçimi */}
       <div className="chips">
@@ -218,6 +231,7 @@ export default function Panel() {
           </div>
           <div className="title">{t.title}</div>
           {t.angle && <div className="muted small">{t.angle}</div>}
+          {t.status === "ready" && <Expiry topic={t} />}
           {t.notes && <div className={`note ${t.notes.startsWith("⚠") ? "warn" : ""}`}>{t.notes}</div>}
 
           <div className="actions" style={{ marginTop: 10 }}>
@@ -226,6 +240,17 @@ export default function Panel() {
                 {t.status === "ready" ? "🎬 Videoyu aç & yayınla" : "Paketi aç"}
               </button>
             )}
+            {t.status === "ready" && (t.publish_state === "planned" ? (
+              <>
+                <button className="ok" disabled={busy[t.id]} onClick={() => publish(t, "uploaded")}>✔ Yüklendi</button>
+                <button className="ghost" disabled={busy[t.id]} onClick={() => publish(t, "unplan")}>Planı kaldır</button>
+              </>
+            ) : (
+              <>
+                <button disabled={busy[t.id]} onClick={() => publish(t, "plan")}>📅 Bugün yüklenecek</button>
+                <button className="ok" disabled={busy[t.id]} onClick={() => publish(t, "uploaded")}>✔ Yüklendi</button>
+              </>
+            ))}
             {t.status === "scripted" && (
               <button disabled={busy[t.id]} onClick={() => openPackage(t)}>Paketi aç</button>
             )}
@@ -260,6 +285,21 @@ export default function Panel() {
 
       {toast && <div className={`toast ${toast.err ? "err" : ""}`}>{toast.msg}</div>}
     </main>
+  );
+}
+
+/** Hazır konunun silinmesine kalan süre ve hatırlatma zamanı */
+function Expiry({ topic }: { topic: Topic }) {
+  if (!topic.ready_at) return null;
+  const left = new Date(topic.ready_at).getTime() + 2 * 86400e3 - Date.now();
+  const h = Math.max(0, Math.floor(left / 3600e3));
+  const txt = h >= 24 ? `${Math.floor(h / 24)} gün ${h % 24} sa` : `${h} sa`;
+  const remind = topic.remind_at ? new Date(topic.remind_at).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Istanbul" }) : null;
+  return (
+    <div className={`expiry ${h < 12 ? "soon" : ""}`}>
+      {topic.publish_state === "planned" ? `📅 Bugün yüklenecek${remind ? ` · hatırlatma ${remind}` : ""} · ` : ""}
+      ⏳ “Yüklendi” işaretlenmezse {txt} sonra silinir
+    </div>
   );
 }
 

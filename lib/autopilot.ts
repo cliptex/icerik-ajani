@@ -68,7 +68,9 @@ async function latestScript(topicId: string): Promise<FullScript | null> {
 
 /** Konu bazlı adımı yürütür; hata olursa sayaç artırır. */
 async function onTopic(topicId: string, channel: string, action: string, fn: () => Promise<string | void>): Promise<StepResult> {
-  await announce(`[${channel}] ${action}`);
+  // Panelin "Ajanlar" bölümü hangi konunun işlendiğini göstersin
+  const { data: tt } = await db().from("topics").select("title").eq("id", topicId).maybeSingle();
+  await announce(`[${channel}] ${action}${tt?.title ? ` — ${tt.title}` : ""}`);
   try {
     const detail = (await fn()) || undefined;
     return { idle: false, action, detail, topic_id: topicId, channel };

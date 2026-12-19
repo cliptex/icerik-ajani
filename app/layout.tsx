@@ -1,7 +1,7 @@
 import "./globals.css";
 import type { Metadata } from "next";
 
-export const metadata: Metadata = { title: "İçerik Ajanı Paneli" };
+export const metadata: Metadata = { title: "İçerik Ajanı Paneli", manifest: "/manifest.webmanifest", icons: { icon: "/icon.svg", apple: "/icon.svg" } };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (

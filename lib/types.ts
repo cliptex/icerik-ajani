@@ -39,6 +39,11 @@ export interface Topic {
   notes: string | null;
   auto_errors?: number;
   created_at: string;
+  updated_at?: string;
+  ready_at?: string | null;
+  publish_state?: "planned" | "uploaded" | null;
+  remind_at?: string | null;
+  uploaded_at?: string | null;
 }
 
 export interface Claim {

@@ -19,4 +19,5 @@ export function proxy(req: NextRequest) {
 }
 
 // /api/cron kendi CRON_SECRET kontrolünü yapar
-export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico|api/cron).*)"] };
+// sw.js, manifest ve ikon kimlik doğrulamasız: tarayıcı servis çalışanını ayrı istekle çeker
+export const config = { matcher: ["/((?!_next/static|_next/image|favicon.ico|api/cron|sw.js|manifest.webmanifest|icon.svg).*)"] };
