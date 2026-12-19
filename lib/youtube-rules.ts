@@ -1,3 +1,4 @@
+import type { Seo } from "./types";
 /**
  * YouTube paketleme kuralları — başlık/kapak denetimi ve bölüm (chapter) doğrulaması.
  * Kurallar: github.com/Jakeschincariol/youtube-agent-skill (MIT) yt-package + yt-chapters'tan uyarlandı.
@@ -100,4 +101,22 @@ export function validChapters(list: Chapter[] | undefined, totalSec?: number): C
   }
   if (totalSec && out.length && totalSec - out[out.length - 1].sec < 10) out.pop();
   return out.length >= 3 ? out.map((c) => ({ time: mmss(c.sec), label: c.label })) : [];
+}
+
+
+type Credit = { title: string; author: string; license: string; source: string };
+
+/** YouTube'a yapıştırılacak son açıklama: metin + bölümler + hashtag + görsel atıfları. */
+export function buildDescription(seo: Partial<Seo> | null | undefined, isShort: boolean, durationSec?: number | null): string {
+  if (!seo) return "";
+  const chapters = isShort ? [] : validChapters(seo.chapters, durationSec ?? undefined);
+  const credits = ((seo as { image_credits?: Credit[] }).image_credits ?? []).slice(0, 25);
+  return [
+    seo.description ?? "",
+    chapters.length ? "\n" + chapters.map((c) => `${c.time} ${c.label}`).join("\n") : "",
+    seo.hashtags?.length ? "\n" + seo.hashtags.join(" ") : "",
+    "\nStok görüntüler: Pexels / Pixabay",
+    // Wikimedia Commons lisansları (CC BY / BY-SA) atıf ister: eser adı, yazar, lisans, kaynak
+    credits.length ? "Fotoğraflar:\n" + credits.map((c) => `• ${c.title} — ${c.author} (${c.license}) ${c.source}`).join("\n") : "",
+  ].filter(Boolean).join("\n").slice(0, 4900);
 }

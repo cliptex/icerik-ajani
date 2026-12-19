@@ -44,6 +44,7 @@ export interface Topic {
   publish_state?: "planned" | "uploaded" | null;
   remind_at?: string | null;
   uploaded_at?: string | null;
+  script_id?: string | null;
 }
 
 export interface Claim {

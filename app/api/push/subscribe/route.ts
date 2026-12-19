@@ -19,6 +19,6 @@ export async function POST(req: Request) {
     endpoint: parsed.data.endpoint, keys: parsed.data.keys, user_agent: req.headers.get("user-agent")?.slice(0, 200) ?? null,
   });
   if (error) return fail(error.message, 500);
-  const sent = await pushAll("🔔 Bildirimler açık", "Yüklenecek videolar için burada hatırlatma alacaksın.", "/");
+  const sent = await pushAll("Bildirimler açık", "Yüklenecek videolar için burada hatırlatma alacaksın.", "/");
   return NextResponse.json({ ok: true, sent });
 }

@@ -7,7 +7,9 @@ Arayüz dili Türkçe; kod yorumları Türkçe, tanımlayıcılar İngilizce.
 - Next.js 16 (App Router, `proxy.ts` = panel basic auth), React 19, TypeScript, Zod 4 — Vercel (fra1)
 - Supabase Postgres + Storage (`media` bucket, private). Sunucu yalnızca service role ile bağlanır; RLS açık, politika yok.
 - Yapay zekâ: `lib/agent.ts` sağlayıcı zinciri (Anthropic → Gemini → Groq), web araması Tavily (`lib/websearch.ts`)
-- Worker: `.github/workflows/worker.yml` → `worker/render.mjs` (ffmpeg) + `worker/tts.py` (Chatterbox, kendi ses klonu)
+- Worker: Kaggle (2 CPU işçisi, `lib/kaggle.ts`) → `worker/render.mjs` (ffmpeg) + `worker/tts.py` (Chatterbox, kendi ses klonu)
+- Arayüz: mobil öncelikli; `/` ana sayfa (hoş geldin bildirimi, animasyonlu ofis `components/Office.tsx`), `/konular`, `/scripts/[id]` yükleme paketi, `/settings`. İkonlar `components/Icons.tsx`, emoji kullanma.
+- Yayın akışı: kullanıcı videoyu indirip elle yükler; `lib/cleanup.ts` (Yüklendi → dosyalar silinir, 2 gün işaretsiz hazır konu silinir), hatırlatma `lib/push.ts`
 - Otomatik pilot: `lib/autopilot.ts` — her çağrıda TEK adım, `autopilot_state` kilidiyle
 
 ## Kurallar

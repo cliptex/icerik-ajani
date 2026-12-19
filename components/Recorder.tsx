@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { mediaUrl, uploadSigned } from "./api";
+import { IconCheck, IconMic } from "./Icons";
 
 function pickMime() {
   if (typeof MediaRecorder === "undefined") return "";
@@ -97,26 +98,19 @@ export default function Recorder({
     <div className="recorder">
       {state === "idle" && (
         <>
-          <button className="rec" onClick={start}>● {existingPath ? "Yeniden kaydet" : "Kaydet"}</button>
-          {existingUrl && !compact && <audio controls src={existingUrl} preload="none" />}
-          {existingUrl && compact && <audio controls src={existingUrl} preload="none" style={{ height: 32 }} />}
+          <button className="btn sm rec" onClick={start}><IconMic />{existingPath ? "Yeniden kaydet" : "Kaydet"}</button>
+          {existingUrl && <audio controls src={existingUrl} preload="none" style={compact ? { height: 34 } : undefined} />}
         </>
       )}
-      {state === "rec" && (
-        <button className="rec on" onClick={stop}>■ Durdur ({secs} sn)</button>
-      )}
+      {state === "rec" && <button className="btn sm rec on" onClick={stop}>Durdur · {secs} sn</button>}
       {(state === "review" || state === "saving") && (
         <>
           <audio controls src={preview} />
-          <button className="primary" disabled={state === "saving"} onClick={save}>
-            {state === "saving" ? "Yükleniyor…" : "✓ Bunu kullan"}
-          </button>
-          <button disabled={state === "saving"} onClick={() => { setBlob(null); setPreview(""); setState("idle"); }}>
-            Sil
-          </button>
+          <button className="btn sm primary" disabled={state === "saving"} onClick={save}><IconCheck />{state === "saving" ? "Yükleniyor…" : "Bunu kullan"}</button>
+          <button className="btn sm ghost" disabled={state === "saving"} onClick={() => { setBlob(null); setPreview(""); setState("idle"); }}>Sil</button>
         </>
       )}
-      {err && <div className="small" style={{ color: "var(--bad)" }}>{err}</div>}
+      {err && <div className="small err-text" style={{ width: "100%" }}>{err}</div>}
     </div>
   );
 }

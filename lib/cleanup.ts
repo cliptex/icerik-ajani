@@ -123,7 +123,7 @@ export async function sendDueReminders(push: (title: string, body: string, url: 
     .eq("status", "ready").eq("publish_state", "planned").lte("remind_at", new Date().toISOString()).limit(20);
   for (const t of due ?? []) {
     const left = t.ready_at ? Math.max(0, Math.round((new Date(t.ready_at).getTime() + READY_TTL_MS - Date.now()) / 3600e3)) : null;
-    const sent = await push("📅 Bugün yüklenecek video", `${t.title}${left !== null ? ` — ${left} saat içinde yüklenmezse silinecek` : ""}`, "/?tab=ready");
+    const sent = await push("Bugün yüklenecek video", `${t.title}${left !== null ? ` — ${left} saat içinde yüklenmezse silinecek` : ""}`, "/konular?tab=ready");
     // Ertesi sabah 10:00'da (İstanbul) bir kez daha hatırlat; sonra son hatırlatma silinmeden 3 saat önce
     const next = t.reminded_at ? null : nextMorning();
     await must(db().from("topics").update({ reminded_at: new Date().toISOString(), remind_at: next?.toISOString() ?? null }).eq("id", t.id), "hatırlatma kaydı");

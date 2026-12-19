@@ -18,7 +18,15 @@ export const GET = handle(async (req) => {
 
   const [{ data, error }, { data: all }] = await Promise.all([q, cq.limit(2000)]);
   if (error) throw new Error(error.message);
+  // Her konunun en güncel senaryosu (paket bağlantısı için)
+  const ids = (data ?? []).map((t) => t.id);
+  const { data: scripts } = ids.length
+    ? await db().from("scripts").select("id, topic_id, version").in("topic_id", ids).order("version", { ascending: false })
+    : { data: [] };
+  const scriptOf = new Map<string, string>();
+  for (const s of scripts ?? []) if (!scriptOf.has(s.topic_id)) scriptOf.set(s.topic_id, s.id);
+  const topics = (data ?? []).map((t) => ({ ...t, script_id: scriptOf.get(t.id) ?? null }));
   const counts: Record<string, number> = {};
   for (const r of all ?? []) counts[r.status] = (counts[r.status] ?? 0) + 1;
-  return NextResponse.json({ ok: true, topics: data, counts });
+  return NextResponse.json({ ok: true, topics, counts });
 });
