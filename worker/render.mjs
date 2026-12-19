@@ -512,7 +512,11 @@ async function renderVideo(segments, { vertical, dir, thumbText, thumbStyle, thu
       await renderThumbnail({ style: thumbStyle, bg: thumbPhotos[0] || frame, text: thumbText || "", highlight: thumbHighlight,
         tag: thumbTag, out: thumb, fontsDir: path.join(HERE, ".fonts") });
       made = true;
-    } catch (e) { log(`şablonlu kapak üretilemedi, basit kapağa dönülüyor: ${e.message}`); }
+      await noteThumb({ mode: "template", style: thumbStyle, photo: Boolean(thumbPhotos[0]) });
+    } catch (e) {
+      log(`şablonlu kapak üretilemedi, basit kapağa dönülüyor: ${e.message}`);
+      await noteThumb({ mode: "fallback", style: thumbStyle, error: String(e.message).slice(0, 300) });
+    }
   }
   if (!made) {
     const tt = path.join(dir, "thumb.txt");
@@ -523,6 +527,15 @@ async function renderVideo(segments, { vertical, dir, thumbText, thumbStyle, thu
   }
 
   return { final, thumb, total };
+}
+
+/** Son kapak denemelerini panelden görülebilsin diye kaydeder (best-effort). */
+async function noteThumb(entry) {
+  try {
+    const { data } = await sb.from("app_settings").select("value").eq("key", "thumb_log").maybeSingle();
+    const list = Array.isArray(data?.value) ? data.value : [];
+    await sb.from("app_settings").upsert({ key: "thumb_log", value: [{ at: new Date().toISOString(), ...entry }, ...list].slice(0, 20) });
+  } catch { /* kayıt tutulamazsa render sürsün */ }
 }
 
 async function renderLong(job, dir) {
