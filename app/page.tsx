@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api } from "@/components/api";
-import { IconChevronRight, IconPlay, IconX } from "@/components/Icons";
+import { IconChevronDown, IconChevronRight, IconPlay, IconX } from "@/components/Icons";
 import { NotifyButton } from "@/components/Notify";
 import { Office, StudioStats, useActivity } from "@/components/Office";
 import { TopicCard } from "@/components/TopicCard";
@@ -135,7 +135,7 @@ export default function Home() {
     <>
       <Welcome />
 
-      <div className="home-grid">
+      <div>
         <div>
           <section className="hero">
             <div className="hero-top">
@@ -173,9 +173,17 @@ export default function Home() {
 
         </div>
 
-        <aside className="section">
-          <div className="section-head"><h2>Akış</h2><span className="xs muted">son işlemler</span></div>
-          <div className="card">
+      </div>
+
+      <section className="section">
+        <Office activity={activity} />
+        <StudioStats activity={activity} />
+      </section>
+
+      <section className="section">
+        <details className="fold">
+          <summary>Akış<span className="xs muted" style={{ fontWeight: 500 }}>son işlemler · {auto.log.length}</span><IconChevronDown className="chev" /></summary>
+          <div className="inner">
             {auto.log.length === 0 && <div className="small muted">Henüz kayıt yok.</div>}
             <ul className="feed">
               {[...auto.log].reverse().map((l, i) => (
@@ -192,12 +200,7 @@ export default function Home() {
               ))}
             </ul>
           </div>
-        </aside>
-      </div>
-
-      <section className="section">
-        <Office activity={activity} />
-        <StudioStats activity={activity} />
+        </details>
       </section>
     </>
   );
