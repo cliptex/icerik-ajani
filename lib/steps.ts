@@ -214,6 +214,8 @@ const SeoOut = z.object({
   hashtags: z.array(z.string()).default([]),
   chapters: z.array(z.object({ time: z.string(), label: z.string() })).optional(),
   thumbnail_text: z.string().optional(),
+  thumbnail_highlight: z.string().optional(),
+  thumbnail_tag: z.string().optional(),
 });
 
 function sectionStarts(hook: string | null, sections: { heading: string; text: string }[], takes: VoiceTake[]) {

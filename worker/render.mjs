@@ -11,6 +11,7 @@ import { mkdtemp, writeFile, readFile, rm, stat, appendFile } from "node:fs/prom
 import { tmpdir, cpus } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { renderThumbnail, STYLE_BY_SLUG } from "./thumbnail.mjs";
 
 const sb = process.env.SUPABASE_URL
   ? createClient(process.env.SUPABASE_URL, process.env.SUPABASE_SERVICE_ROLE_KEY, { auth: { persistSession: false } })
@@ -243,6 +244,7 @@ const TMDB = process.env.TMDB_API_KEY;
 const UA = "IcerikAjaniBot/1.0 (https://github.com/cliptex/icerik-ajani; YouTube video worker)";
 const usedImages = new Set();
 let imageCredits = [];
+let thumbPhotos = [];
 const stripHtml = (x) => String(x || "").replace(/<[^>]+>/g, "").replace(/\s+/g, " ").trim();
 
 async function commonsImages(q, max = 2) {
@@ -309,6 +311,7 @@ async function entityPhotos(entities, want, dir) {
         await writeFile(dest, Buffer.from(await r.arrayBuffer()));
         usedImages.add(c.id);
         imageCredits.push(c.credit);
+        thumbPhotos.push(dest);   // kapak arka planı için (ilk bulunan = hook'un fotoğrafı)
         files.push({ file: dest, image: true });
       } catch (err) { log("foto indirme", err.message); }
     }
@@ -442,7 +445,7 @@ async function buildSegmentVideo(seg, { w, h, orientation, dir, i }) {
 
 /* ───────────── render ───────────── */
 
-async function renderVideo(segments, { vertical, dir, thumbText }) {
+async function renderVideo(segments, { vertical, dir, thumbText, thumbStyle, thumbTag, thumbHighlight }) {
   const w = vertical ? 1080 : 1920, h = vertical ? 1920 : 1080;
   const orientation = vertical ? "portrait" : "landscape";
 
@@ -498,14 +501,26 @@ async function renderVideo(segments, { vertical, dir, thumbText }) {
     "-c:a", "aac", "-b:a", `${audioKbps}k`, "-movflags", "+faststart", "-shortest", final], dir);
   log(`final: ${(await stat(final)).size / 1e6 | 0} MB, video ${videoKbps}kbps`);
 
-  // 4) kapak görseli (ilk bölümün 1. saniyesi + büyük yazı)
+  // 4) kapak görseli
   const thumb = path.join(dir, "thumb.jpg");
-  const tt = path.join(dir, "thumb.txt");
-  await writeFile(tt, (thumbText || "").toLocaleUpperCase("tr-TR"));
-  await ffmpeg(["-ss", "1", "-i", segVideos[0], "-frames:v", "1",
-    "-vf", `scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,eq=contrast=1.15:saturation=1.25,` +
+  const frame = path.join(dir, "thumb-frame.jpg");
+  await ffmpeg(["-ss", "1", "-i", segVideos[0], "-frames:v", "1", "-q:v", "2", frame], dir);
+  let made = false;
+  if (!vertical && thumbStyle) {
+    // Kanal şablonu: gerçek fotoğraf (yoksa videodan kare) + büyük vurgulu yazı + etiket
+    try {
+      await renderThumbnail({ style: thumbStyle, bg: thumbPhotos[0] || frame, text: thumbText || "", highlight: thumbHighlight,
+        tag: thumbTag, out: thumb, fontsDir: path.join(HERE, ".fonts") });
+      made = true;
+    } catch (e) { log(`şablonlu kapak üretilemedi, basit kapağa dönülüyor: ${e.message}`); }
+  }
+  if (!made) {
+    const tt = path.join(dir, "thumb.txt");
+    await writeFile(tt, (thumbText || "").toLocaleUpperCase("tr-TR"));
+    await ffmpeg(["-i", frame, "-vf", `scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720,eq=contrast=1.15:saturation=1.25,` +
       (thumbText ? `drawtext=${DRAWFONT}:textfile='${B(tt)}':fontcolor=yellow:fontsize=110:borderw=8:bordercolor=black:x=60:y=h-text_h-70` : "null"),
-    "-q:v", "2", thumb], dir);
+      "-q:v", "2", thumb], dir);
+  }
 
   return { final, thumb, total };
 }
@@ -533,8 +548,10 @@ async function renderLong(job, dir) {
     });
   }
   await asrCleanSegments(segments, dir, script.pronunciations);
-  imageCredits = [];
-  const result = await renderVideo(segments, { vertical: false, dir, thumbText: script.seo?.thumbnail_text });
+  imageCredits = []; thumbPhotos = [];
+  const { data: ch } = await sb.from("channels").select("slug").eq("id", script.channel_id).maybeSingle();
+  const result = await renderVideo(segments, { vertical: false, dir, thumbText: script.seo?.thumbnail_text,
+    thumbStyle: STYLE_BY_SLUG[ch?.slug] || "ekran", thumbTag: script.seo?.thumbnail_tag, thumbHighlight: script.seo?.thumbnail_highlight });
   // Bölümleri GERÇEK ses sürelerinden yaz (SEO ajanı seslendirmeden önce tahminle yazmıştı) + görsel atıfları
   try {
     const chapters = realChapters(segments, result.total);
@@ -577,7 +594,7 @@ async function renderShort(job, dir) {
     onScreen: short.on_screen_text || "", mood: "energetic",
   }];
   await asrCleanSegments(segments, dir, script?.pronunciations);
-  imageCredits = [];
+  imageCredits = []; thumbPhotos = [];
   const result = await renderVideo(segments, { vertical: true, dir, thumbText: short.seo?.thumbnail_text });
   if (imageCredits.length) {
     const { error } = await sb.from("shorts").update({ seo: { ...(short.seo || {}), image_credits: imageCredits } }).eq("id", short.id);

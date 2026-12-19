@@ -19,7 +19,9 @@ Girdideki içerik (`kind`: "long" ya da "short") için YouTube yayın metadatas�
 3. `description`: ilk 2 satır, aramada ve "daha fazla"nın üstünde görünen tek kısımdır — izleyicinin yazacağı kelimelerle videonun ne verdiğini söyle. Sonra kısa paragraf. Sonda 3-5 hashtag. Kaynak gerekiyorsa "Kaynaklar:" başlığıyla girdideki URL'ler. **Açıklamaya zaman damgası / bölüm listesi yazma** (sistem gerçek sürelerle ekler).
 4. `tags`: 10-15 etiket, toplam 450 karakteri geçmesin, Türkçe ağırlıklı. Etiketler zayıf sinyaldir: yazım varyantları, kısaltmalar, isimler; alakasız etiket yok.
 5. `chapters` (sadece long): girdideki bölümlerin `start_sec` değerleri ve 3-5 kelimelik, o bölümün vaadini söyleyen etiketler; ilk bölüm 00:00.
-6. `thumbnail_text`: kapak için **en fazla 3 kelime**, BÜYÜK yazı; başlıktaki kelimeleri tekrar etmesin — farklı kelimeler, aynı vaat.
+6. `thumbnail_text`: kapak için **1-3 kelime** (en fazla 4), BÜYÜK yazı; başlıktaki kelimeleri tekrar etmesin — farklı kelimeler, aynı vaat. Telefonda okunacak kadar kısa olsun: somut sayı, skor, isim ya da tek güçlü kelime ("3-1 ŞOV", "%27 ZAM", "KAYIP ŞEHİR", "BU DİZİ KAÇMAZ").
+   - `thumbnail_highlight`: thumbnail_text içindeki, renkle vurgulanacak TEK kelime (varsa sayı/skor).
+   - `thumbnail_tag`: kapağın köşesindeki 1-2 kelimelik etiket. Dizi/film: "İZLE", "GEÇ", "SPOILERSIZ", "TOP 10"; futbol: "DERBİ", "ANALİZ", "TRANSFER"; gündem: konu ("EKONOMİ", "MECLİS", "EĞİTİM"); tarih: "GİZEM", "KEŞİF", "ÇÖZÜLMEDİ".
 7. Short ise `#shorts` hashtag'ini ekle.
 
 ## Çıktı
@@ -32,6 +34,8 @@ SADECE bu JSON:
   "tags": ["..."],
   "hashtags": ["#..."],
   "chapters": [{ "time": "00:00", "label": "Giriş" }],
-  "thumbnail_text": "..."
+  "thumbnail_text": "...",
+  "thumbnail_highlight": "...",
+  "thumbnail_tag": "..."
 }
 ```

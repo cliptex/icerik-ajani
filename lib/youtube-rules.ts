@@ -59,7 +59,7 @@ export function lintSeo<T extends SeoLike>(seo: T, kind: "long" | "short"): T {
   let thumb = (seo.thumbnail_text ?? "").replace(/\s+/g, " ").trim();
   if (thumb) {
     const tw = thumb.split(" ");
-    if (tw.length > 3) { thumb = tw.slice(0, 3).join(" "); lint.push("Kapak yazısı 3 kelimeye indirildi"); }
+    if (tw.length > 4) { thumb = tw.slice(0, 4).join(" "); lint.push("Kapak yazısı 4 kelimeye indirildi"); }
     const titleWords = new Set(words(top ?? "").filter((w) => !STOP.has(w)));
     const thumbWords = words(thumb).filter((w) => !STOP.has(w));
     if (thumbWords.length && thumbWords.every((w) => titleWords.has(w))) {
