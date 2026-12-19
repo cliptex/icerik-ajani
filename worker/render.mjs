@@ -718,7 +718,10 @@ async function runTts(ref, items, dir) {
 }
 
 async function toMp3(wav, mp3) {
-  await ffmpeg(["-i", wav, "-af", "loudnorm=I=-16:TP=-1.5", "-ac", "1", "-ar", "44100", "-b:a", "128k", mp3]);
+  // Tok ve dolgun anlatıcı sesi: alt frekans gövdesi, hafif varlık (presence), ölçülü sıkıştırma
+  const voiceTone = "highpass=f=60,bass=g=3.5:f=120:w=0.7,equalizer=f=320:t=q:w=1.4:g=-1.5," +
+    "equalizer=f=3200:t=q:w=1.2:g=2,acompressor=threshold=-21dB:ratio=2.8:attack=6:release=140:makeup=2.5";
+  await ffmpeg(["-i", wav, "-af", `${voiceTone},loudnorm=I=-16:TP=-1.5`, "-ac", "1", "-ar", "44100", "-b:a", "128k", mp3]);
   return mp3;
 }
 

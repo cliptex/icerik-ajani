@@ -211,7 +211,9 @@ def asr_clean(wav: "torch.Tensor", sr: int, text: str):
     if not words:
         return wav, 0.0
     exp = _norm_words(text)
-    got = [(_norm_words(w.word) or [""])[0] for w in words]
+    # Whisper sayıları rakamla yazar ("iki bin yirmi altı" → "2026"); metinle kıyaslamadan önce
+    # aynı okunuşa çevir, yoksa doğru okunan yıl/sayı "mırıltı" sanılıp kesiliyordu
+    got = ["".join(_norm_words(normalize_tr(w.word))) for w in words]
     # Beklenen son kelimeye en iyi uyan transkript kelimesi (son 6 içinde) → orada bitir
     last = exp[-1] if exp else ""
     end_i = len(words) - 1
@@ -294,7 +296,7 @@ def main():
     # Kaggle/GPU'da CUDA, dizüstünde CPU
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model = ChatterboxMultilingualTTS.from_pretrained(device=device)
-    model.prepare_conditionals(args.ref, exaggeration=0.5)
+    model.prepare_conditionals(args.ref, exaggeration=0.6)
     print(f"[tts] model hazır ({time.time() - t0:.0f} sn)", flush=True)
 
     jobs = json.load(open(args.jobs, encoding="utf-8"))
@@ -315,9 +317,9 @@ def main():
                 wav = model.generate(
                     chunk,
                     language_id=args.lang,
-                    exaggeration=0.5,   # doğal anlatım
-                    cfg_weight=0.4,     # biraz daha sakin tempo
-                    temperature=0.7 if attempt == 0 else 0.55,
+                    exaggeration=0.6,   # daha vurgulu, kendinden emin anlatım
+                    cfg_weight=0.45,    # oturaklı tempo
+                    temperature=0.65 if attempt == 0 else 0.5,
                 )
                 clean, sim = asr_clean(trim_artifacts(wav.cpu(), model.sr), model.sr, chunk)
                 if sim > best_sim:
