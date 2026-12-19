@@ -438,10 +438,13 @@ function deskStates(a: Activity, now: number): DeskState[] {
     if (m.key === "voice") {
       on = Boolean(voiceJob || ttsFresh);
       state = on ? "Seslendiriyor" : "";
-      sub = voiceJob?.topic ?? (on ? media.tts?.line.replace(/^\[tts\]\s*/, "").replace(/short_[\w-]+/, "short") ?? null : `${media.queued.voice} iş sırada`);
+      const renders = media.rendering.filter((r) => r.kind !== "voice").length;
+      sub = voiceJob?.topic ?? (on ? media.tts?.line.replace(/^\[tts\]\s*/, "").replace(/short_[\w-]+/, "short") ?? null
+        : `${media.queued.voice} iş sırada${media.queued.voice && renders >= media.workers.length ? " · işçiler şu an kurguda, sıra gelince başlar" : ""}`);
     } else if (m.key === "render") {
       on = Boolean(renderJob);
-      state = on ? (renderJob!.kind === "short" ? "Short kurguluyor" : "Video kurguluyor") : "";
+      const n = media.rendering.filter((r) => r.kind !== "voice").length;
+      state = on ? (n > 1 ? `${n} video birden kurguluyor` : renderJob!.kind === "short" ? "Short kurguluyor" : "Video kurguluyor") : "";
       sub = renderJob?.topic ?? `${media.queued.long + media.queued.short} video sırada · 24 saatte ${media.done24h.long + media.done24h.short} hazır`;
     } else {
       const ag = a.agents.find((x) => x.key === m.key);
