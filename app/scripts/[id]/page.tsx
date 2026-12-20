@@ -102,6 +102,17 @@ export default function PackagePage() {
   const tBusy = topicBusy?.startsWith(topic.id) ?? false;
   const uploaded = topic.publish_state === "uploaded" || topic.status === "published";
 
+  const hasLong = Boolean(long.latest);
+  const shortsBlock = (
+    <section className="section">
+      <div className="section-head"><h2>Shorts</h2><span className="xs muted">{shorts.length} adet · dikey 9:16</span></div>
+      {shorts.length === 0 && <div className="empty">Bu konu için short yok.</div>}
+      <div className="shorts">
+        {shorts.map((s) => <ShortCard key={s.id} s={s} jobs={pack.jobs} description={descriptions[s.id] ?? ""} uploaded={uploaded} />)}
+      </div>
+    </section>
+  );
+
   const run = async (key: string, fn: () => Promise<unknown>, msg: string) => {
     setBusy(key);
     try { await fn(); toast(msg); await load(); } catch (e) { toast((e as Error).message, true); } finally { setBusy(null); }
@@ -134,6 +145,9 @@ export default function PackagePage() {
       )}
       {uploaded && <div className="card small muted" style={{ marginTop: 14 }}>Bu video yüklendi olarak işaretlendi; video, kapak ve ses dosyaları depodan silindi. Başlık ve açıklamalar aşağıda duruyor.</div>}
 
+      {!hasLong && shortsBlock}
+      {hasLong && (
+        <>
       <div className="pkg-grid">
         <section className="card stack">
           <div className="row"><IconFilm width={18} height={18} /><h2 className="grow">Uzun video</h2>{long.done?.duration_sec ? <span className="pill">{Math.round(long.done.duration_sec / 60)} dk</span> : null}</div>
@@ -181,6 +195,8 @@ export default function PackagePage() {
         </div>
       </section>
 
+        </>
+      )}
       <section className="section">
         <Fold title="Kontrol: risk ve doğrulama" icon={<IconShield width={18} height={18} />}>
           <div className="stack">
@@ -217,10 +233,10 @@ export default function PackagePage() {
         <Fold title="Yeniden üret" icon={<IconRefresh width={18} height={18} />}>
           <p className="small muted" style={{ marginTop: 0 }}>Genelde gerekmez; otomatik pilot hepsini yapar. Bir şey beğenmezsen buradan tek adımı yeniden çalıştır.</p>
           <div className="btns">
-            <button className="btn sm" disabled={!!busy} onClick={() => run("seo", () => post("/api/agents/seo", { script_id: script.id }), "SEO yeniden yazıldı")}>{busy === "seo" ? "Yazılıyor…" : "Başlık ve açıklama"}</button>
+            {hasLong && <button className="btn sm" disabled={!!busy} onClick={() => run("seo", () => post("/api/agents/seo", { script_id: script.id }), "SEO yeniden yazıldı")}>{busy === "seo" ? "Yazılıyor…" : "Başlık ve açıklama"}</button>}
             <button className="btn sm" disabled={!!busy} onClick={() => run("risk", () => post("/api/agents/risk", { script_id: script.id }), "Risk kontrolü bitti")}>{busy === "risk" ? "Kontrol ediliyor…" : "Risk kontrolü"}</button>
-            <button className="btn sm" disabled={!!busy} onClick={() => run("voice", () => post(`/api/scripts/${script.id}/voice`), "Seslendirme sıraya alındı")}><IconMic />{busy === "voice" ? "Sıraya alınıyor…" : "Eksik sesleri seslendir"}</button>
-            <button className="btn sm" disabled={!!busy} onClick={() => run("render", () => post("/api/render", { kind: "long", script_id: script.id }), "Video yeniden kurguya alındı")}><IconFilm />{busy === "render" ? "Sıraya alınıyor…" : "Videoyu yeniden kurgula"}</button>
+            {hasLong && <button className="btn sm" disabled={!!busy} onClick={() => run("voice", () => post(`/api/scripts/${script.id}/voice`), "Seslendirme sıraya alındı")}><IconMic />{busy === "voice" ? "Sıraya alınıyor…" : "Eksik sesleri seslendir"}</button>}
+            {hasLong && <button className="btn sm" disabled={!!busy} onClick={() => run("render", () => post("/api/render", { kind: "long", script_id: script.id }), "Video yeniden kurguya alındı")}><IconFilm />{busy === "render" ? "Sıraya alınıyor…" : "Videoyu yeniden kurgula"}</button>}
           </div>
         </Fold>
       </section>

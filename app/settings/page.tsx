@@ -206,8 +206,20 @@ function ChannelCard({ c, save }: { c: Channel; save: (c: Channel, patch: Record
         </label>
       </div>
       <div className="xs muted" style={{ marginTop: -6 }}>Otomatik pilot {s.autopilot === false ? "kapalı" : "açık"}</div>
+      <label className="field">Üretim biçimi
+        <select defaultValue={s.format === "shorts" ? "shorts" : "both"} onChange={(e) => save(c, { settings: { format: e.target.value } })}>
+          <option value="shorts">Sadece short (dikey)</option>
+          <option value="both">Uzun video + short</option>
+        </select>
+      </label>
       <div className="row">
-        <label className="field grow">Günde video
+        <label className="field grow">Konu başına short
+          <input type="number" inputMode="numeric" min={1} max={5} defaultValue={Number(s.shorts_per_video ?? (s.format === "shorts" ? 3 : 1))}
+            onBlur={(e) => save(c, { settings: { shorts_per_video: Number(e.target.value) } })} />
+        </label>
+      </div>
+      <div className="row">
+        <label className="field grow">Günde konu
           <input type="number" inputMode="numeric" min={0} max={5} defaultValue={Number(s.daily_videos ?? 1)}
             onBlur={(e) => save(c, { settings: { daily_videos: Number(e.target.value) } })} />
         </label>

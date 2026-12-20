@@ -60,6 +60,9 @@ async function bumpError(topicId: string, msg: string) {
   }).eq("id", topicId), "hata sayacı");
 }
 
+/** Kanal yalnızca short mu üretiyor? (settings.format = "shorts") */
+const shortsOnly = (c?: Channel) => ((c?.settings ?? {}) as Record<string, unknown>).format === "shorts";
+
 async function latestScript(topicId: string): Promise<FullScript | null> {
   const { data } = await db().from("scripts").select("*").eq("topic_id", topicId)
     .order("version", { ascending: false }).limit(1).maybeSingle();
@@ -126,7 +129,8 @@ export async function advanceOnce(): Promise<StepResult> {
     // Senaryo hedef süreye göre çok kısaysa (zayıf/yedek model) bir kez genişlettir
     const ch_ = channels.find((c) => c.id === t.channel_id);
     const targetWords = (ch_?.target_length_min ?? 8) * 140;
-    if (s.version < 2 && (s.word_count ?? 0) < targetWords * 0.7) {
+    // Yalnızca short kanalında uzun metin sadece bilgi kaynağı: genişletmeye gerek yok
+    if (!shortsOnly(ch_) && s.version < 2 && (s.word_count ?? 0) < targetWords * 0.7) {
       return onTopic(t.id, ch, `Senaryo kısa (${s.word_count} kelime) → genişletiliyor`, async () => {
         await stepScript(t.id, [{
           type: "length", severity: "medium",
@@ -141,12 +145,12 @@ export async function advanceOnce(): Promise<StepResult> {
     const { data: shorts } = await db().from("shorts").select("id, seo").eq("script_id", s.id).order("created_at");
     if (!shorts?.length) {
       return onTopic(t.id, ch, "Shorts yazılıyor", async () => {
-        const perVideo = Number((ch_?.settings as Record<string, unknown> | undefined)?.shorts_per_video ?? 1);
+        const perVideo = Number((ch_?.settings as Record<string, unknown> | undefined)?.shorts_per_video ?? (shortsOnly(ch_) ? 3 : 1));
         const r = await stepShorts(s.id, Math.max(1, Math.min(perVideo, 5)));
         return `${r.shorts?.length ?? 0} short`;
       });
     }
-    if (!(s.seo as { titles?: string[] })?.titles?.length) {
+    if (!shortsOnly(ch_) && !(s.seo as { titles?: string[] })?.titles?.length) {
       return onTopic(t.id, ch, "SEO hazırlanıyor", async () => { await stepSeoLong(s.id); });
     }
     const noSeo = shorts.find((x) => !(x.seo as { titles?: string[] })?.titles?.length);
@@ -301,6 +305,48 @@ async function advanceMedia(
     const { data } = await q.order("created_at", { ascending: false }).limit(1);
     return data?.[0] ?? null;
   };
+
+  if (shortsOnly(channel)) {
+    const longVoiced = parts.every((i) => have.has(i)); // eski konu: uzun ses zaten bittiyse uzun video da çıksın
+    const noAudio = (shorts ?? []).filter((x) => !x.audio_path);
+    if (noAudio.length) {
+      const scriptVoice = await jobsFor({ kind: "voice", script_id: s.id });
+      if (scriptVoice && (scriptVoice.status === "queued" || scriptVoice.status === "rendering")) return "wait";
+      const vjs = await Promise.all(noAudio.map((x) => jobsFor({ kind: "voice", short_id: x.id })));
+      if (vjs.some((v) => v && (v.status === "queued" || v.status === "rendering"))) return "wait";
+      const failed = vjs.filter((v) => v?.status === "failed");
+      if (failed.length === noAudio.length && noAudio.length) {
+        await setReady(`⚠ Shorts seslendirilemedi (${(failed[0]?.error ?? "").slice(0, 200)}).`);
+        return { idle: false, action: "Short seslendirme başarısız", topic_id: t.id, channel: ch };
+      }
+      const toVoice = noAudio.filter((_, i) => !vjs[i]);
+      if (toVoice.length) {
+        await announce(`[${ch}] Shorts seslendirmeye alınıyor`);
+        await must(db().from("render_jobs").insert(toVoice.map((x) => ({ kind: "voice", short_id: x.id }))), "short seslendirme kuyruğu");
+        await kickWorker();
+        return { idle: false, action: "Shorts senin sesinle seslendirmeye alındı", detail: `${toVoice.length} short · ${t.title}`, topic_id: t.id, channel: ch };
+      }
+    }
+    const targets = [
+      ...(longVoiced ? [{ kind: "long", script_id: s.id } as { kind: string; script_id?: string; short_id?: string }] : []),
+      ...(shorts ?? []).filter((x) => x.audio_path).map((x) => ({ kind: "short", short_id: x.id })),
+    ];
+    const states = await Promise.all(targets.map(jobsFor));
+    const toQueue = targets.filter((_, i) => !states[i]);
+    if (toQueue.length) {
+      await announce(`[${ch}] Shorts kurguya alınıyor`);
+      await must(db().from("render_jobs").insert(toQueue), "short render kuyruğu");
+      await kickWorker();
+      return { idle: false, action: "Shorts kurguya alındı", detail: `${toQueue.length} video`, topic_id: t.id, channel: ch };
+    }
+    if (states.some((x) => x && (x.status === "queued" || x.status === "rendering"))) return "wait";
+    const bad = states.filter((x) => x?.status === "failed").length;
+    const okCount = states.length - bad;
+    await setReady(bad
+      ? `⚠ ${bad} short kurgulanamadı; ${okCount} short hazır. Risk: ${risk.risk_level}.`
+      : `✅ ${okCount} short hazır — senin sesinle. Risk: ${risk.risk_level}. ${risk.summary ?? ""}`);
+    return { idle: false, action: "Shorts hazır", detail: `${okCount} short · ${t.title}`, topic_id: t.id, channel: ch };
+  }
 
   if (audioMissing) {
     const vj = await jobsFor({ kind: "voice", script_id: s.id });
