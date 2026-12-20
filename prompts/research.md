@@ -23,6 +23,8 @@ Girdideki `count` kadar (varsayılan 5) **video konusu** öner. Girdide `focus` 
     (ör. bugün Aralık 2026 ise Aralık 2025 haberi eskidir). Tarihi bulamadığın ya da emin olmadığın konuyu önerme;
     "2025/2026" gibi belirsiz tarih yazma. Gelecekte olacağı söylenen bir olay çoktan olmuş olabilir: bugüne göre kontrol et.
 5. Yasak konulara girme. Clickbait olabilir ama yalan olmamalı.
+5a. **UYDURMA YASAK:** Dizi, film, kişi, kurum ya da olay adı **arama sonuçlarında birebir geçmeli**. Hatırladığın ya da "olabilir" dediğin bir yapımı önerme.
+    `sources` alanına yalnızca bu araştırmada gerçekten açtığın arama sonuçlarının URL'lerini yaz; URL tahmin etme. Emin olmadığın konuyu çıkar; az ama gerçek konu, çok ama uydurma konudan iyidir.
 6. `score` (0-10): izlenme potansiyeli + güncellik + kanala uyum + kaynak sağlamlığı.
 7. `angle`: aynı konuyu işleyen diğer videolardan farkını tek cümleyle yaz.
 8. Tüm metinler kanalın dilinde ({{channel.language}}) olsun.

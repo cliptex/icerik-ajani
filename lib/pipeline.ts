@@ -47,7 +47,18 @@ export async function researchTopics(channel_id: string, count: number, focus?: 
     maxTokens: 6000,
   });
 
-  const rows = data.topics.slice(0, count).map((t) => ({
+  // Uydurma konu kalkanı: model bazen var olmayan dizi/film/olay ve kaynak uyduruyor.
+  // Önerinin kaynaklarından en az biri bu araştırmada gerçekten açılan arama sonuçlarından olmalı.
+  const norm = (u: string) => u.toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/[?#].*$/, "").replace(/\/+$/, "");
+  const seen = new Set(searched.map((x) => norm(x.url)));
+  const grounded = searched.length
+    ? data.topics.filter((t) => (t.sources ?? []).some((src) => seen.has(norm(src.url))))
+    : data.topics; // arama bilgisi gelmediyse (sağlayıcı farkı) eleme yapma
+  if (!grounded.length) {
+    throw new Error(`Araştırma ${data.topics.length} aday önerdi ama hiçbirinin kaynağı arama sonuçlarında yok (uydurma şüphesi); yeniden denenecek`);
+  }
+
+  const rows = grounded.slice(0, count).map((t) => ({
     channel_id,
     title: t.title,
     angle: t.angle,
