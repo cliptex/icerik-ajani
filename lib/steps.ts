@@ -178,14 +178,14 @@ const ShortsOut = z.object({
   })).min(1),
 });
 
-export async function stepShorts(scriptId: string, count = 3) {
+export async function stepShorts(scriptId: string, count = 3, avoid: string[] = []) {
   const script = await getScript(scriptId);
   const channel = await getChannel(script.channel_id);
   const { data, usage } = await runAgent({
     agent: "shorts",
     channel,
     topicId: script.topic_id,
-    input: { count, title: script.title, hook: script.hook, sections: script.sections },
+    input: { count, title: script.title, hook: script.hook, sections: script.sections, ...(avoid.length ? { avoid } : {}) },
     schema: ShortsOut,
     maxTokens: 6000,
     webSearch: false,

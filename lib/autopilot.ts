@@ -150,6 +150,16 @@ export async function advanceOnce(): Promise<StepResult> {
         return `${r.shorts?.length ?? 0} short`;
       });
     }
+    // Sadece short kanalında konu başına short sayısı eksikse tamamla (mevcutlarla aynı anı anlatmadan)
+    const wantShorts = Number((ch_?.settings as Record<string, unknown> | undefined)?.shorts_per_video ?? 3);
+    if (shortsOnly(ch_) && shorts.length < Math.min(wantShorts, 5)) {
+      const { data: existing } = await db().from("shorts").select("title, hook").eq("script_id", s.id);
+      return onTopic(t.id, ch, "Ek shorts yazılıyor", async () => {
+        const r = await stepShorts(s.id, Math.min(wantShorts, 5) - shorts.length,
+          (existing ?? []).map((x) => `${x.title} — ${x.hook ?? ""}`));
+        return `${r.shorts?.length ?? 0} short eklendi`;
+      });
+    }
     if (!shortsOnly(ch_) && !(s.seo as { titles?: string[] })?.titles?.length) {
       return onTopic(t.id, ch, "SEO hazırlanıyor", async () => { await stepSeoLong(s.id); });
     }
