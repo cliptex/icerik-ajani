@@ -2,8 +2,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import Recorder from "@/components/Recorder";
-import { api, mediaUrl, post } from "@/components/api";
-import { IconCheck, IconChevronDown, IconMic } from "@/components/Icons";
+import { api, mediaUrl, post, uploadSigned } from "@/components/api";
+import { IconCheck, IconChevronDown, IconMic, IconUpload, IconX } from "@/components/Icons";
 import { NotifyButton } from "@/components/Notify";
 import { SetupChecklist, useStatus } from "@/components/Setup";
 import { chColor, useToast } from "@/components/ui";
@@ -28,6 +28,8 @@ export default function Settings() {
   const [voice, setVoice] = useState<VoiceState | null>(null);
   const [testUrl, setTestUrl] = useState("");
   const [samples, setSamples] = useState<(string | null)[]>([null, null, null]);
+  const [uploads, setUploads] = useState<{ path: string; name: string; url: string }[]>([]);
+  const [uploading, setUploading] = useState(false);
   const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -53,9 +55,10 @@ export default function Settings() {
   const saveProfile = async () => {
     setBusy(true);
     try {
-      await post("/api/voice/profile", { paths: samples.filter(Boolean), consent: true });
+      await post("/api/voice/profile", { paths: [...uploads.map((u) => u.path), ...samples.filter(Boolean)].slice(0, 6), consent: true });
       toast("Ses profili kaydedildi; deneme sesi hazırlanıyor");
       setSamples([null, null, null]);
+      setUploads([]);
       await loadVoice();
       reloadStatus();
     } catch (e) {
@@ -76,6 +79,26 @@ export default function Settings() {
   };
 
   const recorded = samples.filter(Boolean).length;
+  const total = recorded + uploads.length;
+  const canSave = uploads.length > 0 ? total >= 1 : recorded >= 2;
+
+  const uploadFiles = async (files: FileList | null) => {
+    if (!files?.length) return;
+    setUploading(true);
+    try {
+      for (const f of Array.from(files).slice(0, 6 - total)) {
+        if (!f.type.startsWith("audio/") && !/\.(mp3|wav|m4a|ogg|flac|webm|aac)$/i.test(f.name)) throw new Error(`${f.name}: ses dosyası değil`);
+        if (f.size > 45 * 1024 * 1024) throw new Error(`${f.name}: 45 MB'den büyük`);
+        const type = f.type || (f.name.toLowerCase().endsWith(".wav") ? "audio/wav" : f.name.toLowerCase().endsWith(".m4a") ? "audio/mp4" : "audio/mpeg");
+        const path = await uploadSigned({ kind: "sample" }, new Blob([f], { type }));
+        setUploads((u) => [...u, { path, name: f.name, url: URL.createObjectURL(f) }]);
+      }
+    } catch (e) {
+      toast((e as Error).message, true);
+    } finally {
+      setUploading(false);
+    }
+  };
 
   return (
     <>
@@ -112,9 +135,30 @@ export default function Settings() {
               {testUrl && <><div className="small" style={{ marginTop: 8 }}>Klon sesinle deneme</div><audio controls src={testUrl} style={{ width: "100%", marginTop: 4 }} /></>}
             </div>
           )}
-          <details className="fold">
-            <summary>{voice?.profile ? "Sesi yeniden kaydet" : "Sesini kaydet"}<IconChevronDown className="chev" /></summary>
+          <details className="fold" open={uploads.length > 0}>
+            <summary>{voice?.profile ? "Sesi değiştir" : "Sesini ekle"}<IconChevronDown className="chev" /></summary>
             <div className="inner stack">
+              <div className="card stack" style={{ background: "var(--bg-2)", margin: 0, gap: 10 }}>
+                <div className="row"><IconUpload width={18} height={18} /><h3 className="grow">Dosyadan yükle</h3><span className="xs muted">önerilen</span></div>
+                <div className="small muted">
+                  Mikrofonla başka bir uygulamada kaydettiğin sesi yükle (mp3, wav, m4a, ogg, flac). En iyisi 15–30 saniyelik, müziksiz,
+                  yankısız, tek kişinin konuştuğu kayıt. Uzun dosyada ilk temiz 20 saniye kullanılır.
+                </div>
+                <label className="btn block" style={{ cursor: uploading || total >= 6 ? "default" : "pointer", opacity: uploading || total >= 6 ? 0.5 : 1 }}>
+                  <IconUpload />{uploading ? "Yükleniyor…" : "Ses dosyası seç"}
+                  <input type="file" accept="audio/*,.mp3,.wav,.m4a,.ogg,.flac,.aac" multiple hidden disabled={uploading || total >= 6}
+                    onChange={(e) => { uploadFiles(e.target.files); e.target.value = ""; }} />
+                </label>
+                {uploads.map((u) => (
+                  <div key={u.path} className="stack" style={{ gap: 4 }}>
+                    <div className="row small"><IconCheck width={15} height={15} style={{ color: "var(--ok)" }} /><span className="grow ellipsis">{u.name}</span>
+                      <button className="btn sm icon ghost" aria-label="Kaldır" onClick={() => setUploads((x) => x.filter((y) => y.path !== u.path))}><IconX /></button>
+                    </div>
+                    <audio controls src={u.url} style={{ width: "100%", height: 36 }} />
+                  </div>
+                ))}
+              </div>
+              <div className="eyebrow" style={{ marginTop: 4 }}>ya da burada oku ve kaydet</div>
               {SAMPLES.map((t, i) => (
                 <div key={i}>
                   <div className="row xs muted" style={{ marginBottom: 6 }}>Metin {i + 1}/3{samples[i] && <span className="pill ok" style={{ height: 20 }}><IconCheck width={12} height={12} />kaydedildi</span>}</div>
@@ -125,12 +169,13 @@ export default function Settings() {
               ))}
               <label className="row small" style={{ alignItems: "flex-start", gap: 10 }}>
                 <input type="checkbox" checked={consent} onChange={(e) => setConsent(e.target.checked)} style={{ marginTop: 3 }} />
-                Bu kayıtlardaki ses bana ait ve videolarımda kullanılmasına izin veriyorum.
+                Bu kayıtlardaki ses bana ait (ya da sahibinden izin aldım) ve videolarımda kullanılmasına izin veriyorum.
               </label>
-              <button className="btn primary block" disabled={busy || !consent || recorded < 2} onClick={saveProfile}>
-                {busy ? "Kaydediliyor…" : `Ses profilini ${voice?.profile ? "güncelle" : "kaydet"} · ${recorded}/3`}
+              <button className="btn primary block" disabled={busy || uploading || !consent || !canSave} onClick={saveProfile}>
+                {busy ? "Kaydediliyor…" : `Ses profilini ${voice?.profile ? "güncelle" : "kaydet"} · ${total} kayıt`}
               </button>
-              {recorded < 2 && <div className="xs muted">En az 2 metni kaydet.</div>}
+              {!canSave && <div className="xs muted">Bir ses dosyası yükle ya da en az 2 metni kaydet.</div>}
+              {voice?.profile && <div className="xs muted">Kaydedince yeni ses bundan sonraki seslendirmelerde kullanılır; hazır videolar değişmez.</div>}
             </div>
           </details>
         </section>
