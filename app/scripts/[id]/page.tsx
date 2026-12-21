@@ -108,7 +108,7 @@ export default function PackagePage() {
       <div className="section-head"><h2>Shorts</h2><span className="xs muted">{shorts.length} adet · dikey 9:16</span></div>
       {shorts.length === 0 && <div className="empty">Bu konu için short yok.</div>}
       <div className="shorts">
-        {shorts.map((s) => <ShortCard key={s.id} s={s} jobs={pack.jobs} description={descriptions[s.id] ?? ""} uploaded={uploaded} />)}
+        {shorts.map((s) => <ShortCard key={s.id} s={s} jobs={pack.jobs} description={descriptions[s.id] ?? ""} uploaded={uploaded} onRedo={() => load().catch(() => {})} />)}
       </div>
     </section>
   );
@@ -191,7 +191,7 @@ export default function PackagePage() {
         <div className="section-head"><h2>Shorts</h2><span className="xs muted">{shorts.length} adet</span></div>
         {shorts.length === 0 && <div className="empty">Bu konu için short yok.</div>}
         <div className="shorts">
-          {shorts.map((s) => <ShortCard key={s.id} s={s} jobs={pack.jobs} description={descriptions[s.id] ?? ""} uploaded={uploaded} />)}
+          {shorts.map((s) => <ShortCard key={s.id} s={s} jobs={pack.jobs} description={descriptions[s.id] ?? ""} uploaded={uploaded} onRedo={() => load().catch(() => {})} />)}
         </div>
       </section>
 
@@ -244,8 +244,17 @@ export default function PackagePage() {
   );
 }
 
-function ShortCard({ s, jobs, description, uploaded }: { s: Short; jobs: RenderJob[]; description: string; uploaded: boolean }) {
+function ShortCard({ s, jobs, description, uploaded, onRedo }: { s: Short; jobs: RenderJob[]; description: string; uploaded: boolean; onRedo: () => void }) {
   const { latest, done } = pickJobs(jobs, (j) => j.short_id === s.id);
+  const toast = useToast();
+  const [redoing, setRedoing] = useState(false);
+  const redo = async () => {
+    if (!confirm("Bu short baştan seslendirilip kurgulansın mı? Mevcut video silinir.")) return;
+    setRedoing(true);
+    try { await post(`/api/shorts/${s.id}/redo`); toast("Short yeniden üretime alındı"); onRedo(); }
+    catch (e) { toast((e as Error).message, true); }
+    finally { setRedoing(false); }
+  };
   const video = useMedia(done?.video_path);
   const sseo = s.seo as Partial<Seo>;
   const title = sseo.titles?.[0] ?? s.title;
@@ -256,6 +265,7 @@ function ShortCard({ s, jobs, description, uploaded }: { s: Short; jobs: RenderJ
       {done?.video_path && <button className="btn primary" onClick={() => download(done.video_path!, `short-${s.id.slice(0, 8)}.mp4`)}><IconDownload />Short'u indir</button>}
       <CopyRow label="Başlık" value={title} />
       {description && <CopyRow label="Açıklama" value={description} cut />}
+      {!uploaded && done && <button className="btn sm ghost" disabled={redoing} onClick={redo}><IconRefresh />{redoing ? "Alınıyor…" : "Yeniden üret"}</button>}
     </article>
   );
 }

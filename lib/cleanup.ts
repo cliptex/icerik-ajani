@@ -8,6 +8,7 @@
  *  - Silinen konu başlıkları kanalın past_titles listesine yazılır: editör aynı konuyu tekrar önermesin.
  */
 import { db, must } from "./supabase";
+import { completeEnding } from "./steps";
 
 const BUCKET = "media";
 const READY_TTL_MS = 2 * 24 * 3600e3;
@@ -135,4 +136,41 @@ export async function sendDueReminders(push: (title: string, body: string, url: 
 function nextMorning(now = new Date()): Date {
   const ist = new Date(now.getTime() + 3 * 3600e3);
   return new Date(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), ist.getUTCDate() + 1, 10 - 3, 0));
+}
+
+/**
+ * Bir shortu baştan seslendirip kurgulatmak için sıfırlar: eski ses/video/kapak dosyaları silinir,
+ * metnin yarım sonu düzeltilir, konu hatta (scripted) geri alınır; otomatik pilot yeniden üretir.
+ */
+export async function redoShort(shortId: string): Promise<string> {
+  const { data: sh } = await db().from("shorts").select("id, text, audio_path, topic_id, script_id").eq("id", shortId).maybeSingle();
+  if (!sh) return `short yok: ${shortId}`;
+  const { data: jobs } = await db().from("render_jobs").select("id, status, video_path, thumbnail_path").eq("short_id", shortId);
+  if ((jobs ?? []).some((j) => j.status === "rendering")) return `şu an işleniyor, atlandı: ${shortId}`;
+  await deleteFiles([sh.audio_path, ...(jobs ?? []).flatMap((j) => [j.video_path, j.thumbnail_path])]
+    .filter((p): p is string => typeof p === "string" && p.length > 0));
+  await must(db().from("render_jobs").delete().eq("short_id", shortId), "eski short işlerini silme");
+  const { data: script } = await db().from("scripts").select("channel_id").eq("id", sh.script_id).maybeSingle();
+  const { data: ch } = script ? await db().from("channels").select("settings").eq("id", script.channel_id).maybeSingle() : { data: null };
+  let text = completeEnding(sh.text);
+  if ((ch?.settings as Record<string, unknown> | undefined)?.format === "shorts") {
+    text = text.replace(/\s*[^.!?]*uzun video[^.!?]*[.!?]\s*$/i, "").trim() || text;
+  }
+  await must(db().from("shorts").update({ text, audio_path: null, audio_source: null }).eq("id", shortId), "short sıfırlama");
+  if (sh.topic_id) {
+    await must(db().from("topics").update({ status: "scripted", auto_errors: 0, notes: "Short yeniden seslendirilip kurgulanıyor" })
+      .eq("id", sh.topic_id).in("status", ["ready", "scripted"]), "konuyu hatta alma");
+  }
+  return `yeniden üretime alındı: ${shortId}`;
+}
+
+/** app_settings.redo_shorts listesindeki shortları sıfırlar (toplu yeniden üretim; cron her turda birkaçını işler). */
+export async function processRedoQueue(limit = 8): Promise<string[]> {
+  const { data } = await db().from("app_settings").select("value").eq("key", "redo_shorts").maybeSingle();
+  const ids = Array.isArray(data?.value) ? (data!.value as string[]) : [];
+  if (!ids.length) return [];
+  const out: string[] = [];
+  for (const id of ids.slice(0, limit)) out.push(await redoShort(id));
+  await must(db().from("app_settings").upsert({ key: "redo_shorts", value: ids.slice(limit) }), "yeniden üretim kuyruğu");
+  return out;
 }
