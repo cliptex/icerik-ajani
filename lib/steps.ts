@@ -178,6 +178,17 @@ const ShortsOut = z.object({
   })).min(1),
 });
 
+/** Yarım bırakılmış son cümleyi ("… Warcraft dizisi...") at: short cümle ortasında bitmesin. */
+export function completeEnding(text: string): string {
+  const t = text.trim();
+  if (!/(\.\.\.|…)\s*$/.test(t) && /[.!?]["'”’)]?\s*$/.test(t)) return t;
+  const body = t.replace(/(\.\.\.|…)\s*$/, "");
+  const cut = Math.max(body.lastIndexOf(". "), body.lastIndexOf("! "), body.lastIndexOf("? "));
+  // Son tam cümleye kadar kes (metnin en az %60'ı kalıyorsa); yoksa sonu noktayla kapat
+  if (cut > body.length * 0.6) return body.slice(0, cut + 1).trim();
+  return body.replace(/[,;:\s]+$/, "") + ".";
+}
+
 export async function stepShorts(scriptId: string, count = 3, avoid: string[] = []) {
   const script = await getScript(scriptId);
   const channel = await getChannel(script.channel_id);
@@ -185,7 +196,11 @@ export async function stepShorts(scriptId: string, count = 3, avoid: string[] = 
     agent: "shorts",
     channel,
     topicId: script.topic_id,
-    input: { count, title: script.title, hook: script.hook, sections: script.sections, ...(avoid.length ? { avoid } : {}) },
+    input: {
+      count, title: script.title, hook: script.hook, sections: script.sections,
+      ...(avoid.length ? { avoid } : {}),
+      ...(((channel.settings ?? {}) as Record<string, unknown>).format === "shorts" ? { standalone: true } : {}),
+    },
     schema: ShortsOut,
     maxTokens: 6000,
     webSearch: false,
@@ -194,7 +209,7 @@ export async function stepShorts(scriptId: string, count = 3, avoid: string[] = 
     .from("shorts")
     .insert(
       data.shorts.slice(0, count).map((s) => ({
-        script_id: script.id, topic_id: script.topic_id, title: s.title.slice(0, 100), hook: s.hook, text: s.text,
+        script_id: script.id, topic_id: script.topic_id, title: s.title.slice(0, 100), hook: s.hook, text: completeEnding(s.text),
         on_screen_text: s.on_screen_text?.trim().split(/\s+/).slice(0, 5).join(" ") || null,
         duration_sec: s.duration_sec ?? Math.round(s.text.split(/\s+/).length / 2.3),
         broll_queries: s.broll_queries.slice(0, 5),

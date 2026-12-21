@@ -217,11 +217,14 @@ def asr_clean(wav: "torch.Tensor", sr: int, text: str):
     # Beklenen son kelimeye en iyi uyan transkript kelimesi (son 6 içinde) → orada bitir
     last = exp[-1] if exp else ""
     end_i = len(words) - 1
+    best_r = 0.0
     if last:
         best, best_r = None, 0.0
         for i in range(len(words) - 1, max(-1, len(words) - 7), -1):
             r = difflib.SequenceMatcher(None, last, got[i]).ratio()
-            if r > best_r + 1e-6:
+            # Sondan geriye: daha önceki bir kelimeye ancak belirgin biçimde daha iyi uyuyorsa geç
+            # (yoksa son kelimeye benzeyen önceki bir kelimede kesip cümleyi yarıda bırakıyordu)
+            if best is None and r >= 0.6 or best is not None and r > best_r + 0.2:
                 best, best_r = i, r
         if best is not None and best_r >= 0.6:
             end_i = best
@@ -229,7 +232,8 @@ def asr_clean(wav: "torch.Tensor", sr: int, text: str):
     # harf düzeyinde: Whisper'ın yazım hatalarına (ek, ünlü) toleranslı
     sim = difflib.SequenceMatcher(None, "".join(exp), "".join(got[:end_i + 1])).ratio()
     start = max(0.0, words[0].start - 0.08)
-    end = min(len(x) / sr, words[end_i].end + 0.18)
+    # Whisper kelime bitişini erken verir: son hecenin sönümü kesilmesin diye bol pay bırak
+    end = min(len(x) / sr, words[end_i].end + (0.45 if end_i == len(words) - 1 or best_r >= 0.6 else 0.3))
     # Araya giren mırıltı: harf düzeyinde hizalamada metinle neredeyse hiç örtüşmeyen kelimeler.
     # Whisper gerçek kelimeyi de yanlış yazabildiği için yalnızca ≥3 kelimelik ya da ≥1 sn'lik
     # kesintisiz "örtüşmeyen" dizi atılır (tek tük yanlış duyulan kelime kalır).

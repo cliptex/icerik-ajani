@@ -15,10 +15,11 @@ Girdideki uzun video senaryosundan `count` adet (varsayılan 3) **30-55 saniyeli
 3. **Yeni bir ilk cümle (hook) yaz** — uzun videodaki cümleyi kopyalama, o cümle bu izleyicide olmayan bağlamı varsayar. En fazla 12 kelime, ilk 2 saniyede merak uyandırsın.
 4. `on_screen_text`: ilk saniyelerde ekranda duracak 2-5 kelimelik yazı; seslendirilen ilk cümleden **farklı kelimelerle** aynı vaadi versin.
 5. **Döngü:** son cümle, ilk cümlenin cevap verdiği şeyi kursun ki video başa sardığında akış devam etsin.
+   **Ama son cümle MUTLAKA tam ve bitmiş bir cümle olsun** (nokta, soru ya da ünlem işaretiyle biter). "…", "...", "çünkü …", "işte bu yüzden …" gibi yarım bırakılan cümle YASAK — izleyiciye video kesilmiş gibi görünür.
 6. Sadece senaryodaki bilgileri kullan. Yeni sayı/tarih/isim **ekleme**.
 6a. Girdide `avoid` varsa: o shortlar zaten var. Onların anlattığı anı/bilgiyi **tekrar anlatma**, farklı bir an seç.
 6b. Birden fazla short istendiğinde her biri **farklı bir an** anlatsın; aynı hook kalıbını tekrar kullanma.
-7. Döngüyü bozmayacak şekilde uzun videoya doğal bir gönderme yapılabilir; zorunlu değil.
+7. Girdide `standalone: true` varsa bu kanal **yalnızca short** yayınlıyor: uzun videoya, "devamı uzun videoda", "detaylar videomuzda" gibi göndermeler YASAK. Değilse uzun videoya doğal bir gönderme yapılabilir; zorunlu değil.
 8. Seslendirme dili: kısa cümle, konuşma dili, ~2.3 kelime/saniye. `duration_sec` buna göre.
 9. `broll_queries`: dikey stok video aramak için **İngilizce**, somut, 2-4 kelimelik 3 sorgu (ör. "football stadium crowd night"). Marka, logo, gerçek kişi adı YOK.
 10. Başlık: 60 karakteri geçmesin, ana vaat ilk 40 karakterde; clickbait olabilir ama yalan olmasın.
