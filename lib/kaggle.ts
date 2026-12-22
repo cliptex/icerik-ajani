@@ -88,6 +88,8 @@ export function kernelSource(): string {
     PIXABAY_API_KEY: process.env.PIXABAY_API_KEY,
     PEXELS_API_KEY: process.env.PEXELS_API_KEY,
     TMDB_API_KEY: process.env.TMDB_API_KEY,
+    // Stok kliplerin anlatıma uygunluğunu görsel olarak denetlemek için (worker/render.mjs → visionPick)
+    GEMINI_API_KEY: process.env.GEMINI_API_KEY,
     YOUTUBE_UPLOAD_ENABLED: process.env.YOUTUBE_UPLOAD_ENABLED,
   };
   const envLines = Object.entries(env)

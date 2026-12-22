@@ -175,6 +175,7 @@ const ShortsOut = z.object({
     text: z.string().min(20),
     duration_sec: z.coerce.number().int().optional(),
     broll_queries: z.array(z.string()).default([]),
+    entities: z.array(z.string()).default([]),
   })).min(1),
 });
 
@@ -213,6 +214,7 @@ export async function stepShorts(scriptId: string, count = 3, avoid: string[] = 
         on_screen_text: s.on_screen_text?.trim().split(/\s+/).slice(0, 5).join(" ") || null,
         duration_sec: s.duration_sec ?? Math.round(s.text.split(/\s+/).length / 2.3),
         broll_queries: s.broll_queries.slice(0, 5),
+        entities: s.entities.map((e) => e.trim()).filter(Boolean).slice(0, 3),
       }))
     )
     .select();

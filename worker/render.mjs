@@ -148,7 +148,7 @@ async function pexelsCandidates(q, orientation) {
     const f = files[0];
     if (!f) return null;
     return {
-      id: `px-${v.id}`, url: f.link, width: f.width, height: f.height, duration: v.duration || 0,
+      id: `px-${v.id}`, url: f.link, width: f.width, height: f.height, duration: v.duration || 0, thumb: v.image,
       // Pexels etiket vermez; sayfa adresindeki slug ilgiyi gösterir, sıralama da ilgiyle gelir
       rel: Math.max(relevance(qw, v.url || ""), 1 - rank / 15 * 0.6),
       popularity: 0,
@@ -174,6 +174,7 @@ async function pixabayCandidates(q, orientation) {
     if (!f) return null;
     return {
       id: `pb-${v.id}`, url: f.url, width: f.width, height: f.height, duration: v.duration || 0,
+      thumb: v.videos?.medium?.thumbnail || v.videos?.small?.thumbnail || (v.picture_id ? `https://i.vimeocdn.com/video/${v.picture_id}_640x360.jpg` : null),
       rel: relevance(qw, `${v.tags || ""} ${v.pageURL || ""}`),
       popularity: (v.likes || 0) * 10 + (v.downloads || 0),
       credit: v.user,
@@ -182,11 +183,61 @@ async function pixabayCandidates(q, orientation) {
 }
 
 /** Sorgu sırasını koruyarak her sorgudan en iyi 1-2 klibi indirir. */
-async function stockClips(queries, orientation, want, dir) {
+/* ── Görsel uygunluk denetimi (yapay zekâ ile) ──
+ * Her sorgunun en iyi 3 adayının küçük resmi, anlatılan metinle birlikte Gemini'ye gösterilir;
+ * model anlatıma en uygun olanı seçer, hiçbiri uymuyorsa o sorguyu atlar. Anahtar yoksa ya da hata olursa
+ * eski puanlama sırası kullanılır (best-effort). */
+const GEMINI = process.env.GEMINI_API_KEY;
+const VISION_MODEL = process.env.GEMINI_VISION_MODEL || "gemini-3.1-flash-lite";
+let lastVisionAt = 0;
+
+async function visionPick(narration, items) {
+  if (!GEMINI || !items.length) return null;
+  const parts = [{ text:
+    `Bir YouTube videosunun bu bölümünde şu anlatılıyor (Türkçe):\n"""${String(narration || "").slice(0, 1200)}"""\n\n` +
+    "Aşağıda her sahne sorgusu için aday stok video karelerini göreceksin (etiket: S<sorgu>-<aday>). " +
+    "Her sorgu için anlatılan konuya ve sorguya EN UYGUN adayı seç ve 0-10 arası uygunluk puanı ver. " +
+    "Konuyla ilgisiz, yanlış yer/dönem/spor/ülke gösteren, yazı/logo/filigran baskın, kalitesiz kareler düşük puan alır. " +
+    'SADECE JSON döndür: {"picks":[{"s":1,"a":2,"score":7}, ...]} (a: 1-3, uygun yoksa a:0).' }];
+  for (const [qi, it] of items.entries()) {
+    parts.push({ text: `S${qi + 1} sorgu: "${it.q}"` });
+    for (const [ai, c] of it.cands.entries()) {
+      try {
+        const r = await fetch(c.thumb);
+        if (!r.ok) continue;
+        const b = Buffer.from(await r.arrayBuffer());
+        if (b.length > 900_000) continue;
+        parts.push({ text: `S${qi + 1}-${ai + 1}` });
+        parts.push({ inline_data: { mime_type: r.headers.get("content-type")?.split(";")[0] || "image/jpeg", data: b.toString("base64") } });
+      } catch { /* küçük resim inmezse o aday görsel denetimsiz kalır */ }
+    }
+  }
+  // Ücretsiz kotada dakikalık sınır: istekler arasında en az 5 sn
+  const wait = lastVisionAt + 5000 - Date.now();
+  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+  lastVisionAt = Date.now();
+  try {
+    const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${VISION_MODEL}:generateContent?key=${GEMINI}`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ contents: [{ role: "user", parts }], generationConfig: { temperature: 0.1, responseMimeType: "application/json" } }),
+    });
+    if (!r.ok) { log("görsel denetim", r.status, (await r.text()).slice(0, 160)); return null; }
+    const j = await r.json();
+    const txt = j.candidates?.[0]?.content?.parts?.map((x) => x.text || "").join("") || "";
+    const picks = JSON.parse(txt.slice(txt.indexOf("{"), txt.lastIndexOf("}") + 1)).picks || [];
+    const out = new Map();
+    for (const p of picks) out.set(Number(p.s) - 1, { a: Number(p.a) - 1, score: Number(p.score) || 0 });
+    return out;
+  } catch (e) { log("görsel denetim hatası", e.message); return null; }
+}
+
+/** Sorgu sırasını koruyarak her sorgudan en uygun klibi seçip indirir (yapay zekâ denetimli). */
+async function stockClips(queries, orientation, want, dir, narration = "") {
   const files = [];
   const perQuery = queries.length >= want ? 1 : 2;
+  // 1) adayları topla ve puanla
+  const items = [];
   for (const q of queries) {
-    if (files.length >= want) break;
     let cands = [];
     try {
       cands = PEXELS ? await pexelsCandidates(q, orientation) : [];
@@ -197,9 +248,27 @@ async function stockClips(queries, orientation, want, dir) {
       .map((c) => ({ ...c, score: scoreClip({ ...c, orientation }) }))
       .filter((c) => c.rel > 0 || cands.length <= 3)   // hiçbir kelimesi tutmayan klibi alma
       .sort((a, b) => b.score - a.score);
+    if (ranked.length) items.push({ q, ranked, cands: ranked.slice(0, 3).filter((c) => c.thumb) });
+  }
+  // 2) yapay zekâ ile anlatıma göre seçim
+  const picks = await visionPick(narration, items.filter((it) => it.cands.length));
+  const visionItems = items.filter((it) => it.cands.length);
+  const order = items.map((it) => {
+    const vi = visionItems.indexOf(it);
+    const p = picks && vi >= 0 ? picks.get(vi) : null;
+    if (!p) return { it, list: it.ranked, ok: true };
+    if (p.a < 0 || p.score < 5) return { it, list: [], ok: false, score: p.score };   // hiçbiri anlatıma uymuyor
+    const best = it.cands[p.a];
+    return { it, list: best ? [best, ...it.ranked.filter((c) => c !== best)] : it.ranked, ok: true, score: p.score };
+  });
+  if (picks) log(`görsel denetim: ${order.filter((o) => o.ok).length}/${order.length} sorgu uygun`);
+  // 3) indir (sorgu sırası korunur)
+  for (const o of order) {
+    if (files.length >= want) break;
     let took = 0;
-    for (const c of ranked) {
+    for (const c of o.list) {
       if (took >= perQuery || files.length >= want) break;
+      if (usedVideoIds.has(c.id)) continue;
       const dest = path.join(dir, `${c.id}.mp4`);
       try {
         await fetchFile(c.url, dest);
@@ -207,6 +276,17 @@ async function stockClips(queries, orientation, want, dir) {
         files.push({ file: dest, dur: c.duration });
         took++;
       } catch (e) { log("stok indirme", e.message); }
+    }
+  }
+  // Denetim çok sorguyu eledi ve klip yetmiyorsa, elenenlerin en iyi adaylarıyla tamamla (boş ekran yerine)
+  if (files.length < Math.min(want, 2)) {
+    for (const o of order.filter((x) => !x.ok)) {
+      if (files.length >= want) break;
+      const c = o.it.ranked.find((x) => !usedVideoIds.has(x.id));
+      if (!c) continue;
+      const dest = path.join(dir, `${c.id}.mp4`);
+      try { await fetchFile(c.url, dest); usedVideoIds.add(c.id); files.push({ file: dest, dur: c.duration }); }
+      catch (e) { log("stok indirme", e.message); }
     }
   }
   if (!files.length && !(stockClips._retry)) {
@@ -379,9 +459,10 @@ async function buildSegmentVideo(seg, { w, h, orientation, dir, i }) {
   const shotLen = orientation === "portrait" ? 3.5 : 5;
   const nShots = Math.max(1, Math.ceil(seg.dur / shotLen));
   // Gerçek fotoğraflar (varsa) çekimlerin yaklaşık üçte biri: önce fotoğraf, sonra stok video, dönüşümlü
-  const wantPhotos = seg.entities?.length ? Math.min(4, Math.max(1, Math.round(nShots / 3))) : 0;
+  // Gerçek fotoğraf anlatılanla birebir ilgili olduğu için payı artırıldı (≈ %40, bölüm başına en çok 5)
+  const wantPhotos = seg.entities?.length ? Math.min(5, Math.max(1, Math.round(nShots / 2.5))) : 0;
   const photos = wantPhotos ? await entityPhotos(seg.entities, wantPhotos, dir) : [];
-  const stock = await stockClips(seg.queries, orientation, Math.max(1, Math.min(nShots, 10) - photos.length), dir);
+  const stock = await stockClips(seg.queries, orientation, Math.max(1, Math.min(nShots, 10) - photos.length), dir, seg.text);
   const clips = [];
   for (let a = 0, b = 0; a < photos.length || b < stock.length;) {
     if (a < photos.length) clips.push({ ...photos[a++], dur: 6 });
@@ -603,7 +684,9 @@ async function renderShort(job, dir) {
     idx: 0, heading: short.title, text: short.text,
     audioFile: await download(short.audio_path, path.join(dir, `in-short${path.extname(short.audio_path)}`)),
     queries: short.broll_queries?.length ? short.broll_queries : fallback,
-    entities: [...new Set((script?.visual_plan || []).flatMap((v) => v.entities || []))].slice(0, 4),
+    // Önce shortun kendi gerçek isimleri (o anı anlatan foto), yoksa senaryonun genel isimleri
+    entities: short.entities?.length ? short.entities
+      : [...new Set((script?.visual_plan || []).flatMap((v) => v.entities || []))].slice(0, 4),
     onScreen: short.on_screen_text || "", mood: "energetic",
   }];
   await asrCleanSegments(segments, dir, script?.pronunciations);

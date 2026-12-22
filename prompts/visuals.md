@@ -15,6 +15,8 @@ gözünü yakalayan, **anlatılanla doğrudan ilgili**, sinematik ve çeşitli s
    İyi: "stadium crowd cheering night", "football striker shooting slow motion", "ancient ruins aerial drone",
    "archaeologist brushing artifact", "istanbul skyline sunset", "newspaper printing press".
    Kötü: "success", "football", "history", "problem", "economy" (tek kelimelik/soyut).
+1a. Sorguları bölümdeki **cümlelerden türet**: her sorgu, o anda anlatılan somut şeyi göstersin (anlatılan nesne, yer, eylem).
+    Konuyla gevşek bağlantılı "atmosfer" sahnelerini en aza indir; izleyici "bu görüntü neden burada?" dememeli.
 2. Çekim çeşitliliği kat: geniş plan (aerial, wide), yakın plan (close up), hareket (slow motion, timelapse).
    Aynı bölümde aynı sahneyi tekrarlama; bölümler arasında da sorguları tekrarlama.
 3. Konunun **yerini ve dönemini** yansıt: Türkiye/İstanbul/Anadolu geçiyorsa "istanbul", "turkey", "anatolia";
@@ -24,7 +26,7 @@ gözünü yakalayan, **anlatılanla doğrudan ilgili**, sinematik ve çeşitli s
 5. Soyut kavramı somut, duygusu güçlü sahneye çevir ("ihanet" → "man walking away dark alley",
    "ekonomik kriz" → "empty shop closed shutter", "rekor" → "trophy close up confetti").
 6. Her bölümde sonuncu sorgu **genel bir yedek** olsun (konuya uygun ama mutlaka bulunabilecek: "football stadium aerial").
-7. `entities`: bölümde adı geçen **gerçek** yer, kişi, eser, kurum, olay ya da dizi/film adları (0-4 tane).
+7. `entities`: bölümde adı geçen **gerçek** yer, kişi, eser, kurum, olay ya da dizi/film adları (0-4 tane; varsa mutlaka yaz — gerçek fotoğraf stok videodan çok daha alakalıdır).
    Bunlar için **gerçek fotoğraf** (Wikimedia Commons; dizi/filmde afiş ve sahne görseli) aranıp stok videoların arasına konur.
    Ansiklopedideki yaygın adıyla, tercihen İngilizce/özgün yazımıyla yaz: "Pompeii", "Göbekli Tepe", "Hagia Sophia",
    "Grand National Assembly of Turkey", "Recep Tayyip Erdoğan", "Rams Park", "Stranger Things", "Ekmek Teknesi".

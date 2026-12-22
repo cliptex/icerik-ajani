@@ -22,6 +22,9 @@ Girdideki uzun video senaryosundan `count` adet (varsayılan 3) **30-55 saniyeli
 7. Girdide `standalone: true` varsa bu kanal **yalnızca short** yayınlıyor: uzun videoya, "devamı uzun videoda", "detaylar videomuzda" gibi göndermeler YASAK. Değilse uzun videoya doğal bir gönderme yapılabilir; zorunlu değil.
 8. Seslendirme dili: kısa cümle, konuşma dili, ~2.3 kelime/saniye. `duration_sec` buna göre.
 9. `broll_queries`: dikey stok video aramak için **İngilizce**, somut, 2-4 kelimelik 3 sorgu (ör. "football stadium crowd night"). Marka, logo, gerçek kişi adı YOK.
+9a. `entities`: bu shortta adı geçen **gerçek** yer, kişi, eser, kurum ya da dizi/film adları (0-3). Gerçek fotoğraf (Wikimedia Commons, dizi/film afişi) aranır.
+    Ansiklopedideki yaygın adıyla yaz ("Göbekli Tepe", "Hagia Sophia", "Ekmek Teknesi"). Emin olmadığın ya da genel kelime ("stadium") yazma.
+9b. `broll_queries` shortun **kendi anlattığı ana** göre olsun: anlatılan yer/dönem/nesne somut geçsin ("ancient cave painting torch light", "used car dealership lot").
 10. Başlık: 60 karakteri geçmesin, ana vaat ilk 40 karakterde; clickbait olabilir ama yalan olmasın.
 
 ## Çıktı
@@ -36,7 +39,8 @@ SADECE bu JSON:
       "on_screen_text": "2-5 kelime",
       "text": "Hook dahil tam seslendirme metni",
       "duration_sec": 45,
-      "broll_queries": ["...", "...", "..."]
+      "broll_queries": ["...", "...", "..."],
+      "entities": ["..."]
     }
   ]
 }
