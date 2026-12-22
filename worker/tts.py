@@ -195,11 +195,11 @@ def _norm_words(t: str) -> list[str]:
     return re.findall(r"[a-zçğıöşüâîû0-9]+", t)
 
 
-def asr_clean(wav: "torch.Tensor", sr: int, text: str):
-    """(temiz_ses, benzerlik 0..1) döner. Whisper yoksa (ses, 1.0)."""
+def asr_clean(wav: "torch.Tensor", sr: int, text: str, crit: "set[str] | None" = None, with_missing: bool = False):
+    """(temiz_ses, benzerlik 0..1[, söylenmeyen önemli kelimeler]) döner. Whisper yoksa (ses, 1.0[, []])."""
     asr = _asr()
     if asr is None:
-        return wav, 1.0
+        return (wav, 1.0, []) if with_missing else (wav, 1.0)
     import difflib
     import numpy as np
     x = wav.squeeze(0)
@@ -209,7 +209,7 @@ def asr_clean(wav: "torch.Tensor", sr: int, text: str):
                              beam_size=1, vad_filter=False, condition_on_previous_text=False)
     words = [w for sg in segs for w in (sg.words or [])]
     if not words:
-        return wav, 0.0
+        return (wav, 0.0, sorted(crit or [])) if with_missing else (wav, 0.0)
     exp = _norm_words(text)
     # Whisper sayıları rakamla yazar ("iki bin yirmi altı" → "2026"); metinle kıyaslamadan önce
     # aynı okunuşa çevir, yoksa doğru okunan yıl/sayı "mırıltı" sanılıp kesiliyordu
@@ -282,7 +282,57 @@ def asr_clean(wav: "torch.Tensor", sr: int, text: str):
             seg[-f:] *= torch.linspace(1, 0, f)
         parts.append(seg)
     y = torch.cat(parts) if parts else x
-    return y.unsqueeze(0), sim
+    if not with_missing:
+        return y.unsqueeze(0), sim
+    # Söylenmesi gereken ama transkriptte bulunmayan önemli kelimeler (sayı okunuşları, okunuş sözlüğü, kısaltmalar)
+    joined = "".join(got)
+    missing = []
+    for c in sorted(crit or []):
+        if len(c) < 3 or c in joined:
+            continue
+        if not any(difflib.SequenceMatcher(None, c, g).ratio() >= 0.75 for g in got if g):
+            missing.append(c)
+    return y.unsqueeze(0), sim, missing
+
+
+# Denemeler: ilk deneme olağan ayar; sonrakiler daha kararlı (düşük sıcaklık) ya da farklı tohum gibi davranır
+ATTEMPTS = [(0.65, 0.45), (0.5, 0.5), (0.45, 0.4), (0.75, 0.5)]  # (temperature, cfg_weight)
+
+
+def pause_after(chunk: str, sr: int) -> "torch.Tensor":
+    """İnsan gibi nefes: soru/ünlemden sonra biraz uzun, virgülde kısa, cümle sonunda orta."""
+    end = chunk.rstrip()[-1:] if chunk.strip() else "."
+    sec = {"?": 0.42, "!": 0.4, ",": 0.18, ";": 0.24, ":": 0.24}.get(end, 0.32)
+    return torch.zeros(1, int(sr * sec))
+
+
+def synth(model, lang: str, text: str, crit: "set[str]", label: str, depth: int = 0) -> "torch.Tensor":
+    """Bir parçayı seslendirir; metne benzemiyorsa ya da önemli kelime (yıl, sayı, isim) söylenmediyse
+    yeniden üretir. Hâlâ eksikse parçayı ikiye bölüp ayrı ayrı dener (model kısa metinde daha az kelime yutar)."""
+    best, best_key, best_missing = None, None, []
+    tries = ATTEMPTS if depth == 0 else ATTEMPTS[:3]
+    for attempt, (temp, cfg) in enumerate(tries):
+        wav = model.generate(text, language_id=lang, exaggeration=0.6, cfg_weight=cfg, temperature=temp)
+        clean, sim, missing = asr_clean(trim_artifacts(wav.cpu(), model.sr), model.sr, text, crit, with_missing=True)
+        key = (len(missing), -sim)
+        if best_key is None or key < best_key:
+            best, best_key, best_missing = clean, key, missing
+        if sim >= 0.7 and not missing:
+            return clean
+        if attempt < len(tries) - 1:
+            why = f"söylenmeyen: {', '.join(missing[:4])}" if missing else f"metne benzerlik {sim:.2f}"
+            print(f"[tts] {label}: {why} → yeniden ({attempt + 2}. deneme)", flush=True)
+    if best_missing and depth == 0 and len(text) > 90:
+        cut = max(text.rfind(", ", 0, len(text) // 2 + 40), text.rfind(" ", 0, len(text) // 2))
+        if cut > 20:
+            a, b = text[:cut + 1].strip(), text[cut + 1:].strip()
+            print(f"[tts] {label}: ikiye bölünüp yeniden seslendiriliyor", flush=True)
+            sa = synth(model, lang, a, {w for w in crit if w in _norm_words(a)}, label + "a", 1)
+            sb = synth(model, lang, b, {w for w in crit if w in _norm_words(b)}, label + "b", 1)
+            return torch.cat([sa, torch.zeros(1, int(model.sr * 0.16)), sb], dim=1)
+    if best_missing:
+        print(f"[tts] {label}: en iyi deneme kullanıldı, hâlâ eksik: {', '.join(best_missing[:4])}", flush=True)
+    return best
 
 
 def main():
@@ -305,7 +355,6 @@ def main():
 
     jobs = json.load(open(args.jobs, encoding="utf-8"))
     os.makedirs(args.out, exist_ok=True)
-    pause = torch.zeros(1, int(model.sr * 0.28))  # cümle arası kısa nefes
 
     for job in jobs:
         # rakamları okunuşa çevir (model "2026", "%15", "9." okuyamıyor)
@@ -314,25 +363,16 @@ def main():
         if not chunks:
             continue
         t1 = time.time()
+        # "Önemli" kelimeler: metinde rakam/kısaltma/yabancı isim olarak yazılıp okunuşa çevrilenler.
+        # Model bunları en sık yutar; her parçada gerçekten söylendiği Whisper'la kontrol edilir.
+        orig = set(_norm_words(job["text"]))
+        crit_all = {w for w in _norm_words(" ".join(chunks)) if w not in orig}
         pieces = []
         for i, chunk in enumerate(chunks):
-            best, best_sim = None, -1.0
-            for attempt in range(3):   # metne benzemeyen (mırıltılı/eksik) parça en fazla 2 kez yeniden üretilir
-                wav = model.generate(
-                    chunk,
-                    language_id=args.lang,
-                    exaggeration=0.6,   # daha vurgulu, kendinden emin anlatım
-                    cfg_weight=0.45,    # oturaklı tempo
-                    temperature=0.65 if attempt == 0 else 0.5,
-                )
-                clean, sim = asr_clean(trim_artifacts(wav.cpu(), model.sr), model.sr, chunk)
-                if sim > best_sim:
-                    best, best_sim = clean, sim
-                if sim >= 0.6:
-                    break
-                print(f"[tts] parça {i + 1}: metne benzerlik {sim:.2f}, yeniden üretiliyor", flush=True)
-            pieces.append(compress_gaps(best, model.sr))
-            pieces.append(pause)
+            crit = {w for w in _norm_words(chunk) if w in crit_all}
+            clean = synth(model, args.lang, chunk, crit, label=f"parça {i + 1}")
+            pieces.append(compress_gaps(clean, model.sr))
+            pieces.append(pause_after(chunk, model.sr))
             if COOLDOWN_SEC > 0:
                 time.sleep(COOLDOWN_SEC)
         audio = torch.cat(pieces, dim=1)
