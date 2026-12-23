@@ -295,6 +295,9 @@ def asr_clean(wav: "torch.Tensor", sr: int, text: str, crit: "set[str] | None" =
     return y.unsqueeze(0), sim, missing
 
 
+NUM_PREFIXES = ("sıfır", "bir", "iki", "üç", "dört", "beş", "altı", "yedi", "sekiz", "dokuz", "on", "yirmi", "otuz",
+                "kırk", "elli", "altmış", "yetmiş", "seksen", "doksan", "yüz", "bin", "milyon", "milyar", "yüzde", "virgül")
+
 # Denemeler: ilk deneme olağan ayar; sonrakiler daha kararlı (düşük sıcaklık) ya da farklı tohum gibi davranır
 ATTEMPTS = [(0.65, 0.45), (0.5, 0.5), (0.45, 0.4), (0.75, 0.5)]  # (temperature, cfg_weight)
 
@@ -366,7 +369,9 @@ def main():
         # "Önemli" kelimeler: metinde rakam/kısaltma/yabancı isim olarak yazılıp okunuşa çevrilenler.
         # Model bunları en sık yutar; her parçada gerçekten söylendiği Whisper'la kontrol edilir.
         orig = set(_norm_words(job["text"]))
-        crit_all = {w for w in _norm_words(" ".join(chunks)) if w not in orig}
+        # Yalnızca sayı okunuşları (yıl, tarih, rakam) zorunlu tutulur: harf harf kısaltmaları Whisper
+        # tutarlı yazamadığı için gereksiz yeniden üretime yol açıyordu
+        crit_all = {w for w in _norm_words(" ".join(chunks)) if w not in orig and w.startswith(NUM_PREFIXES)}
         pieces = []
         for i, chunk in enumerate(chunks):
             crit = {w for w in _norm_words(chunk) if w in crit_all}
