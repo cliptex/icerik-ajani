@@ -15,8 +15,7 @@ as $function$
                and coalesce((select (value)::text = 'true' from app_settings where key = 'voice_hold'), false))
     order by
       case
-        when kind = 'voice' and script_id is null and short_id is null then 0
-        when kind = 'voice' and short_id is not null then 1
+        when kind = 'voice' and script_id is null then 0
         when kind = 'voice' and not exists (
           select 1 from render_jobs r
           where r.kind = 'voice' and r.status = 'rendering' and r.updated_at > now() - interval '4 hours'
