@@ -25,6 +25,7 @@ export async function GET() {
       tavily: env("TAVILY_API_KEY"),
       tmdb: env("TMDB_API_KEY"),
       kaggle: env("KAGGLE_USERNAME") && (env("KAGGLE_API_TOKEN") || env("KAGGLE_KEY")),
+      modal: env("MODAL_TOKEN_ID") && env("MODAL_TOKEN_SECRET"),
       pixabay: env("PIXABAY_API_KEY") || env("PEXELS_API_KEY"),
       push: env("VAPID_PUBLIC_KEY") && env("VAPID_PRIVATE_KEY"),
     },

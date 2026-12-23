@@ -55,7 +55,7 @@ const FFPROBE = process.env.FFPROBE || "ffprobe";
 // Windows'ta "C:\..." yollarındaki ':' ffmpeg filtre sözdizimini bozar.
 // Dizüstü ısınmasın: tüm ağır işler sınırlı iş parçacığıyla (WORKER_THREADS, varsayılan çekirdeklerin 1/4'ü, en az 2)
 // Kaggle'da makine yalnızca bize ait: tüm çekirdekleri kullan; laptopta ısınmasın diye çeyreği
-const THREADS = String(Number(process.env.WORKER_THREADS) || (process.env.KAGGLE_KERNEL_RUN_TYPE || process.env.KAGGLE_URL_BASE
+const THREADS = String(Number(process.env.WORKER_THREADS) || (process.env.KAGGLE_KERNEL_RUN_TYPE || process.env.KAGGLE_URL_BASE || process.env.WORKER_CLOUD
   ? cpus().length : Math.max(2, Math.floor(cpus().length / 4))));
 const ffmpeg = (args, cwd) => {
   // -threads çıkış dosyası seçeneğidir: son argümanın (çıkış yolu) hemen önüne koy
@@ -989,7 +989,8 @@ async function publishItem(item) {
 // 150 dk sonra worker hiç iş almıyordu). Kod güncellendiyse iş arasında durulur.
 let codeChanged = () => false;
 let lastWorkAt = Date.now();
-const ON_KAGGLE = Boolean(process.env.KAGGLE_KERNEL_RUN_TYPE || process.env.KAGGLE_URL_BASE);
+// Bulut worker'ı (Kaggle ya da Modal): tüm çekirdekler, Whisper temizliği, boşta kalınca çıkış
+const ON_KAGGLE = Boolean(process.env.KAGGLE_KERNEL_RUN_TYPE || process.env.KAGGLE_URL_BASE || process.env.WORKER_CLOUD);
 // Kaggle'da kuyruk bu kadar dakika boş kalırsa çık (GPU kotası boşa harcanmasın)
 const IDLE_EXIT_MS = Number(process.env.IDLE_EXIT_MIN || (ON_KAGGLE ? 25 : 0)) * 60e3;
 

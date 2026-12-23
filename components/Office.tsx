@@ -511,7 +511,7 @@ export function StudioStats({ activity }: { activity: Activity | null }) {
   const live = m.workers.filter((w) => w.status === "RUNNING").length;
   return (
     <div className="studio-stats">
-      <div><b>{live}/{m.workers.length}</b><span>Kaggle işçisi açık</span></div>
+      <div><b>{live}/{m.workers.length}</b><span>işçi açık (GPU)</span></div>
       <div><b>{m.queued.voice}</b><span>seslendirme sırada</span></div>
       <div><b>{m.queued.long + m.queued.short}</b><span>video sırada</span></div>
       <div><b>{m.done24h.long + m.done24h.short}</b><span>son 24 saatte üretildi</span></div>

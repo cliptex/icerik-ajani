@@ -28,7 +28,7 @@ export const GET = handle(async () => {
     db().from("render_jobs").select("id, kind, status, updated_at, script_id, short_id, error")
       .or(`status.eq.rendering,status.eq.queued,and(status.eq.done,updated_at.gte.${new Date(Date.now() - 86400e3).toISOString()})`)
       .order("updated_at", { ascending: false }).limit(200),
-    db().from("app_settings").select("key, value").in("key", ["tts_progress", "kaggle_status", "kaggle_status_2", "kaggle_run", "kaggle_run_2"]),
+    db().from("app_settings").select("key, value").in("key", ["tts_progress", "kaggle_status", "kaggle_status_2", "kaggle_run", "kaggle_run_2", "modal_status", "worker_mode"]),
   ]);
   const runs = runsRes.data ?? [];
   const jobs = jobsRes.data ?? [];
@@ -65,7 +65,10 @@ export const GET = handle(async () => {
   const rendering = jobs.filter((j) => j.status === "rendering");
   const queued = jobs.filter((j) => j.status === "queued");
   const tts = settings.tts_progress as { at?: string; line?: string } | undefined;
-  const workers = [1, 2].map((n) => {
+  const modal = settings.modal_status as { status?: string; at?: string } | undefined;
+  const workers = (settings.worker_mode as unknown) === "modal"
+    ? [{ n: 1, status: modal?.status === "STARTED" ? "RUNNING" : modal?.status ?? "—", checked_min: ago(modal?.at) }]
+    : [1, 2].map((n) => {
     const st = settings[n === 1 ? "kaggle_status" : "kaggle_status_2"] as { status?: string; raw?: { status?: string }; at?: string } | undefined;
     return { n, status: st?.raw?.status ?? st?.status ?? "—", checked_min: ago(st?.at) };
   });

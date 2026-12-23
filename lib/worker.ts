@@ -1,5 +1,6 @@
 import "server-only";
 import { dispatchKaggleIfNeeded } from "./kaggle";
+import { dispatchModalIfNeeded } from "./modal";
 
 /**
  * Yeni iş kuyruğa girince Kaggle işçisini hemen başlatır (30 dakikalık cron'u beklemeden).
@@ -7,7 +8,7 @@ import { dispatchKaggleIfNeeded } from "./kaggle";
  */
 export async function kickWorker(): Promise<boolean> {
   try {
-    const msg = await dispatchKaggleIfNeeded();
+    const msg = (await dispatchModalIfNeeded()) ?? (await dispatchKaggleIfNeeded());
     return Boolean(msg);
   } catch {
     return false; // bilinçli best-effort: cron yedekte

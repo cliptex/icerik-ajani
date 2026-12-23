@@ -26,7 +26,7 @@ function setupItems(s: Status): Item[] {
     { ok: e.groq, required: false, title: "Yedek yapay zekâ (Groq)", how: "Gemini yoğunken devreye girer. console.groq.com → Vercel'e GROQ_API_KEY." },
     { ok: e.tavily, required: true, title: "Web araması (Tavily)", how: "app.tavily.com → Vercel'e TAVILY_API_KEY." },
     { ok: s.voice_profile, required: true, title: "Ses profili", how: "Aşağıdaki Ses profili bölümünden 3 kısa metni oku ve kaydet." },
-    { ok: e.kaggle, required: true, title: "Seslendirme ve video (Kaggle)", how: "Vercel'e KAGGLE_USERNAME ve KAGGLE_KEY (kaggle.com → Settings → API)." },
+    { ok: e.modal, required: true, title: "Seslendirme ve video (Modal, GPU)", how: "modal.com → Settings → API Tokens → Vercel'e MODAL_TOKEN_ID ve MODAL_TOKEN_SECRET." },
     { ok: e.pixabay, required: false, title: "Stok video (Pixabay / Pexels)", how: "Vercel'e PIXABAY_API_KEY. Yoksa videolarda yalnızca fotoğraflar kullanılır." },
     { ok: e.tmdb, required: false, title: "Dizi ve film görselleri (TMDB)", how: "themoviedb.org → Ayarlar → API → API Anahtarı → Vercel'e TMDB_API_KEY." },
     { ok: e.push, required: false, title: "Bildirimler", how: "VAPID_PUBLIC_KEY ve VAPID_PRIVATE_KEY Vercel'de tanımlı olmalı." },
@@ -55,7 +55,7 @@ export function SetupChecklist({ status }: { status: Status | null }) {
           </li>
         ))}
       </ul>
-      {status.kaggle.length > 0 && (
+      {status.kaggle.length > 0 && !status.env.modal && (
         <div className="row wrap" style={{ marginTop: 10 }}>
           {status.kaggle.map((k, i) => (
             <span key={k.key} className={`pill ${k.status === "RUNNING" ? "live" : k.status === "ERROR" ? "bad" : ""}`}>
