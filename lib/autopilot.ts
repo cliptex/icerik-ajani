@@ -1,4 +1,5 @@
 import "server-only";
+import { isReligious, religiousStep } from "./religious";
 import { db, must } from "./supabase";
 import { researchTopics } from "./pipeline";
 import {
@@ -85,8 +86,23 @@ async function onTopic(topicId: string, channel: string, action: string, fn: () 
 }
 
 export async function advanceOnce(): Promise<StepResult> {
-  const channels = await activeChannels();
-  if (!channels.length) return { idle: true, action: "Otomatik pilot kapalı" };
+  const all = await activeChannels();
+  if (!all.length) return { idle: true, action: "Otomatik pilot kapalı" };
+  // Dini kanal kendi akışıyla ilerler (araştırma/doğrulama yok; içerik güvenilir kaynaklardan birebir)
+  for (const rc of all.filter(isReligious)) {
+    try {
+      const r = await religiousStep(rc);
+      if (r) {
+        await announce(`[${rc.name}] ${r.action}`);
+        return { idle: false, action: r.action, detail: r.detail, topic_id: r.topic_id, channel: rc.name };
+      }
+    } catch (e) {
+      // Kaynak geçici olarak yanıt vermezse diğer kanalları bekletme; sonraki turda tekrar denenir
+      await announce(`[${rc.name}] Dini içerik hazırlanamadı: ${(e as Error).message.slice(0, 200)}`);
+    }
+  }
+  const channels = all.filter((c) => !isReligious(c));
+  if (!channels.length) return { idle: true, action: "Yapılacak iş yok — bugünkü kota doldu ya da bekleyen konu yok" };
   const chIds = channels.map((c) => c.id);
   const chName = (id: string) => channels.find((c) => c.id === id)?.name ?? "";
 

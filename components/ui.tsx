@@ -63,6 +63,7 @@ export const CH_COLORS: Record<string, string> = {
   "dizi-film": "#38bdf8",
   "turkiye-gundem": "#fb7185",
   "futbol-spor": "#4ade80",
+  dini: "#34d399",
 };
 export const chColor = (slug?: string | null) => (slug && CH_COLORS[slug]) || "#8b6cff";
 

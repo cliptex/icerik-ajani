@@ -7,7 +7,8 @@
 
 import { createClient } from "@supabase/supabase-js";
 import { spawn } from "node:child_process";
-import { mkdtemp, writeFile, readFile, rm, stat, appendFile } from "node:fs/promises";
+import { mkdtemp, writeFile, readFile, rm, stat, appendFile, mkdir } from "node:fs/promises";
+import { existsSync } from "node:fs";
 import { tmpdir, cpus } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -678,6 +679,7 @@ function realChapters(segments, total) {
 
 async function renderShort(job, dir) {
   const { data: short } = await sb.from("shorts").select("*").eq("id", job.short_id).single();
+  if (short?.spec?.style === "religious") return renderReligious(short, dir);
   const { data: script } = await sb.from("scripts").select("visual_plan, seo, pronunciations").eq("id", short.script_id).single();
   const fallback = (script?.visual_plan || []).flatMap((v) => v.queries).slice(0, 4);
   const segments = [{
@@ -697,6 +699,148 @@ async function renderShort(job, dir) {
     if (error) log(`görsel atıfları kaydedilemedi: ${error.message}`); // best-effort
   }
   return result;
+}
+
+
+/* ───────────── dini short (âyet / hadis / cuma) ─────────────
+ * Arka planda Kur'an/cami fotoğrafı (yavaş yakınlaşma + koyulaştırma), ortada soluklaşarak geçen yazılar.
+ * Âyet: hafız tilaveti (ayet ayet ses) + Arapça metin + meal; hadis/cuma: kanal sahibinin klon sesi + metin. */
+const RELIG_BG = ["quran", "quran book", "mosque interior", "islamic calligraphy", "mosque night", "prayer beads"];
+const usedBg = new Set();
+
+async function religiousBackground(dir, kind) {
+  if (PIXABAY) {
+    const qs = kind === "ayet" ? ["quran", "quran book", "islamic calligraphy"] : RELIG_BG;
+    for (const q of [...qs].sort(() => Math.random() - 0.5)) {
+      try {
+        const r = await fetch(`https://pixabay.com/api/?${new URLSearchParams({ key: PIXABAY, q, image_type: "photo", orientation: "vertical", safesearch: "true", per_page: "60" })}`);
+        if (!r.ok) continue;
+        const { hits = [] } = await r.json();
+        const pool = hits.filter((h) => h.largeImageURL && !usedBg.has(h.id) && (h.imageHeight >= 1600 || h.imageWidth >= 1000));
+        if (!pool.length) continue;
+        const h = pool[Math.floor(Math.random() * Math.min(pool.length, 25))];
+        usedBg.add(h.id);
+        return await fetchFile(h.largeImageURL, path.join(dir, "bg.jpg"));
+      } catch (e) { log("dini arka plan", q, e.message); }
+    }
+  }
+  // Yedek: koyu yeşil-lacivert degrade
+  const f = path.join(dir, "bg.png");
+  await ffmpeg(["-f", "lavfi", "-i", "gradients=s=1080x1920:c0=0x0b2a24:c1=0x08101f:x0=540:y0=0:x1=540:y1=1920", "-frames:v", "1", f]);
+  return f;
+}
+
+async function religiousFonts(dir) {
+  const fdir = path.join(dir, "fonts");
+  await mkdir(fdir, { recursive: true });
+  for (const rel of ["ofl/amiri/Amiri-Regular.ttf", "ofl/amiri/Amiri-Bold.ttf"]) {
+    const f = path.join(fdir, path.basename(rel));
+    if (existsSync(f)) continue;
+    try { await fetchFile(`https://raw.githubusercontent.com/google/fonts/main/${rel}`, f); }
+    catch (e) { log("yazı tipi", rel, e.message); }
+  }
+  return fdir;
+}
+
+/** Metni kelime sınırından yaklaşık eşit n parçaya böler. */
+function splitEven(text, n) {
+  const w = String(text).split(/\s+/).filter(Boolean);
+  if (n <= 1 || w.length <= 1) return [w.join(" ")];
+  const out = [];
+  for (let i = 0; i < n; i++) out.push(w.slice(Math.round((i * w.length) / n), Math.round(((i + 1) * w.length) / n)).join(" "));
+  return out.filter(Boolean);
+}
+/** Türkçe metni cümle sınırlarına göre ~maxLen karakterlik parçalara böler. */
+function sentenceChunks(text, maxLen = 150) {
+  const sents = String(text).replace(/\s+/g, " ").split(/(?<=[.!?…;:])\s+/).filter(Boolean);
+  const out = []; let cur = "";
+  for (const s of sents) {
+    if (s.length > maxLen) { if (cur) { out.push(cur); cur = ""; } out.push(...splitEven(s, Math.ceil(s.length / maxLen))); continue; }
+    if ((cur + " " + s).trim().length > maxLen && cur) { out.push(cur); cur = s; } else cur = (cur + " " + s).trim();
+  }
+  if (cur) out.push(cur);
+  return out;
+}
+const assEsc = (t) => String(t).replace(/[{}]/g, "").replace(/\\/g, "").replace(/\n/g, "\\N");
+
+async function renderReligious(short, dir) {
+  const spec = short.spec || {};
+  const kind = spec.type || "hadis";
+  const fontsDir = await religiousFonts(dir);
+  const LEAD = 0.7, TAIL = 1.6;
+  const events = []; // [start, end, style, text]
+  let audio, speech;
+
+  if (kind === "ayet") {
+    const parts = [];
+    let t = LEAD;
+    for (const [i, a] of (spec.ayahs || []).entries()) {
+      const f = path.join(dir, `ayah-${i}.mp3`);
+      try { await fetchFile(a.audio, f); } catch (e) { log("âyet sesi", a.ref, e.message); continue; }
+      const d = await duration(f);
+      if (t + d > 57 && parts.length) break; // Shorts sınırı: sığmayan âyetleri ekleme
+      parts.push(f);
+      const k = Math.max(1, Math.ceil(a.ar.length / 150), Math.ceil(a.tr.length / 170));
+      const ar = splitEven(a.ar, k), tr = splitEven(a.tr, k);
+      for (let j = 0; j < Math.max(ar.length, tr.length); j++) {
+        const s0 = t + (d * j) / k, s1 = t + (d * (j + 1)) / k;
+        if (ar[j]) events.push([s0, s1, "Ar", ar[j]]);
+        if (tr[j]) events.push([s0, s1, "Tr", tr[j]]);
+      }
+      t += d;
+    }
+    if (!parts.length) throw new Error("âyet sesleri indirilemedi");
+    speech = t - LEAD;
+    audio = path.join(dir, "relig-audio.m4a");
+    const inputs = parts.flatMap((f) => ["-i", f]);
+    await ffmpeg([...inputs, "-filter_complex",
+      `${parts.map((_, i) => `[${i}:a]`).join("")}concat=n=${parts.length}:v=0:a=1,adelay=${Math.round(LEAD * 1000)}:all=1,apad=pad_dur=${TAIL},loudnorm=I=-16:TP=-1.5`,
+      "-c:a", "aac", "-b:a", "160k", audio]);
+  } else {
+    const src = await download(short.audio_path, path.join(dir, `relig-in${path.extname(short.audio_path)}`));
+    speech = await duration(src);
+    audio = path.join(dir, "relig-audio.m4a");
+    await ffmpeg(["-i", src, "-af", `adelay=${Math.round(LEAD * 1000)}:all=1,apad=pad_dur=${TAIL},loudnorm=I=-16:TP=-1.5`, "-c:a", "aac", "-b:a", "160k", audio]);
+    const chunks = sentenceChunks(short.text, 140);
+    const totalChars = chunks.reduce((n, c) => n + c.length, 0) || 1;
+    let t = LEAD;
+    for (const c of chunks) { const d = (speech * c.length) / totalChars; events.push([t, t + d, "Tx", c]); t += d; }
+  }
+  const total = LEAD + speech + TAIL;
+
+  // ASS altyazı: yazılar ortada, soluklaşarak girip çıkar
+  const label = kind === "ayet" ? "Kur'ân-ı Kerîm" : kind === "hadis" ? "Hadîs-i Şerîf" : "Hayırlı Cumalar";
+  const head = `[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\n` +
+    "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n" +
+    "Style: Ar,Amiri,94,&H00FFFFFF,&H00FFFFFF,&H00101010,&H64000000,0,0,0,0,100,100,0,0,1,2,2,2,90,90,1010,178\n" +
+    "Style: Tr,DejaVu Serif,50,&H00D5ECF6,&H00FFFFFF,&H00101010,&H64000000,0,0,0,0,100,100,0,0,1,2,2,8,100,100,950,1\n" +
+    "Style: Tx,DejaVu Serif,56,&H00FFFFFF,&H00FFFFFF,&H00101010,&H64000000,0,0,0,0,100,100,0,0,1,2.4,2,5,100,100,0,1\n" +
+    "Style: Lb,DejaVu Serif,40,&H007AC7E8,&H00FFFFFF,&H00101010,&H64000000,1,0,0,0,100,100,2,0,1,1.6,1,8,80,80,300,1\n" +
+    "Style: Ref,DejaVu Serif,36,&H007AC7E8,&H00FFFFFF,&H00101010,&H64000000,0,1,0,0,100,100,0,0,1,1.6,1,2,80,80,330,1\n" +
+    "Style: Cr,DejaVu Serif,24,&H00B0B0B0,&H00FFFFFF,&H00101010,&H64000000,0,0,0,0,100,100,0,0,1,1,0,2,80,80,250,1\n\n" +
+    "[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\n";
+  const line = (a, b, st, tx, fad = "\\fad(550,450)") => `Dialogue: 0,${assTime(a)},${assTime(b)},${st},,0,0,0,,{${fad}}${assEsc(tx)}\n`;
+  let ass = head + line(0.2, total - 0.3, "Lb", label, "\\fad(800,600)");
+  if (spec.ref) ass += line(0.6, total - 0.3, "Ref", spec.ref, "\\fad(900,600)");
+  if (spec.credit) ass += line(0.6, total - 0.3, "Cr", spec.credit, "\\fad(900,600)");
+  for (const [a, b, st, tx] of events) ass += line(a, Math.max(a + 0.6, b - 0.05), st, tx);
+  const assFile = path.join(dir, "relig.ass");
+  await writeFile(assFile, ass);
+
+  const bg = await religiousBackground(dir, kind);
+  const frames = Math.ceil(total * 30);
+  const final = path.join(dir, "final.mp4");
+  const esc = (p) => p.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");
+  await ffmpeg(["-loop", "1", "-framerate", "30", "-i", bg, "-i", audio, "-filter_complex",
+    `[0:v]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,` +
+    `zoompan=z='1+0.08*on/${frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s=1080x1920:fps=30,` +
+    `eq=brightness=-0.06:saturation=0.85,drawbox=x=0:y=0:w=iw:h=ih:color=black@0.42:t=fill,vignette=PI/4.5,` +
+    `subtitles='${esc(assFile)}':fontsdir='${esc(fontsDir)}',format=yuv420p[v]`,
+    "-map", "[v]", "-map", "1:a", "-t", total.toFixed(2), "-c:v", "libx264", "-preset", "veryfast", "-crf", "21",
+    "-threads", THREADS, "-c:a", "copy", "-movflags", "+faststart", final]);
+  const thumb = path.join(dir, "thumb.jpg");
+  await ffmpeg(["-ss", String(Math.min(3, total / 2)), "-i", final, "-frames:v", "1", "-q:v", "3", thumb]);
+  return { final, thumb, total };
 }
 
 /* ───────────── seslendirme (kendi sesinden klon, Chatterbox) ───────────── */
