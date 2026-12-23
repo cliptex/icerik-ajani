@@ -32,6 +32,15 @@ function imageSpec(client: ModalClient): Image {
     ]);
 }
 
+/** İşçinin gerçekten alabileceği iş sayısı (ses değişimi beklerken bekletilen seslendirmeler sayılmaz). */
+export async function claimableJobs(): Promise<number> {
+  const { data: hold } = await db().from("app_settings").select("value").eq("key", "voice_hold").maybeSingle();
+  let q = db().from("render_jobs").select("id", { count: "exact", head: true }).eq("status", "queued").lt("attempts", 3);
+  if (hold?.value === true) q = q.or("kind.neq.voice,and(script_id.is.null,short_id.is.null)");
+  const { count } = await q;
+  return count ?? 0;
+}
+
 async function setStatus(value: Record<string, unknown>) {
   // bilinçli best-effort: durum kaydı panel içindir, iş akışını durdurmasın
   await db().from("app_settings").upsert({ key: "modal_status", value: { at: new Date().toISOString(), ...value } });
@@ -61,8 +70,7 @@ export async function dispatchModalIfNeeded(): Promise<string | null> {
   const { data: mode } = await db().from("app_settings").select("value").eq("key", "worker_mode").maybeSingle();
   if (mode?.value !== "modal") return null;
 
-  const { count } = await db().from("render_jobs").select("id", { count: "exact", head: true })
-    .eq("status", "queued").lt("attempts", 3);
+  const count = await claimableJobs();
   if (!count) return null;
 
   const client = new ModalClient();

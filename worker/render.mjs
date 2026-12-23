@@ -708,10 +708,12 @@ async function renderShort(job, dir) {
 const RELIG_BG = ["quran", "quran book", "mosque interior", "islamic calligraphy", "mosque night", "prayer beads"];
 const usedBg = new Set();
 
-async function religiousBackground(dir, kind) {
+async function religiousBackground(dir, kind, extra = []) {
   if (PIXABAY) {
-    const qs = kind === "ayet" ? ["quran", "quran book", "islamic calligraphy"] : RELIG_BG;
-    for (const q of [...qs].sort(() => Math.random() - 0.5)) {
+    // Siyer: anlatılan mekânın fotoğrafı önce (Kâbe, Nur Dağı, Mescid-i Nebevî…), bulunamazsa genel dini görseller
+    const base = kind === "ayet" ? ["quran", "quran book", "islamic calligraphy"] : RELIG_BG;
+    const qs = [...extra.filter(Boolean), ...base.sort(() => Math.random() - 0.5)];
+    for (const q of qs) {
       try {
         const r = await fetch(`https://pixabay.com/api/?${new URLSearchParams({ key: PIXABAY, q, image_type: "photo", orientation: "vertical", safesearch: "true", per_page: "60" })}`);
         if (!r.ok) continue;
@@ -810,7 +812,7 @@ async function renderReligious(short, dir) {
   const total = LEAD + speech + TAIL;
 
   // ASS altyazı: yazılar ortada, soluklaşarak girip çıkar
-  const label = kind === "ayet" ? "Kur'ân-ı Kerîm" : kind === "hadis" ? "Hadîs-i Şerîf" : "Hayırlı Cumalar";
+  const label = spec.series || (kind === "ayet" ? "Kur'ân-ı Kerîm" : kind === "hadis" ? "Hadîs-i Şerîf" : "Hayırlı Cumalar");
   const head = `[Script Info]\nScriptType: v4.00+\nPlayResX: 1080\nPlayResY: 1920\nWrapStyle: 0\nScaledBorderAndShadow: yes\n\n[V4+ Styles]\n` +
     "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\n" +
     "Style: Ar,Amiri,94,&H00FFFFFF,&H00FFFFFF,&H00101010,&H64000000,0,0,0,0,100,100,0,0,1,2,2,2,90,90,1010,178\n" +
@@ -828,7 +830,7 @@ async function renderReligious(short, dir) {
   const assFile = path.join(dir, "relig.ass");
   await writeFile(assFile, ass);
 
-  const bg = await religiousBackground(dir, kind);
+  const bg = await religiousBackground(dir, kind, spec.bg_queries || []);
   const frames = Math.ceil(total * 30);
   const final = path.join(dir, "final.mp4");
   const esc = (p) => p.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");

@@ -16,7 +16,41 @@ import type { Channel } from "./types";
 
 export const isReligious = (c?: Channel | null) => ((c?.settings ?? {}) as Record<string, unknown>).format === "religious";
 
-type Kind = "ayet" | "hadis" | "cuma";
+type Kind = "ayet" | "hadis" | "cuma" | "siyer";
+
+// "Bir Mekân, Bin Hikâye | Kutsal Toprakların İzinde" serisi: Peygamberimizin hayatı ve kutsal mekânlar
+const SIYER: string[] = [
+  "Hacerülesved'in hikâyesi: Kâbe'nin yeniden inşasında siyah taşın yerine konması ve Peygamberimizin hakemliği",
+  "Hira Mağarası: İlk vahiy nasıl geldi, Peygamberimize ilk kim iman etti?",
+  "Sevr Mağarası: Hicret sırasında Peygamberimiz ve Hz. Ebubekir'in saklanması",
+  "Kuba Mescidi: İslam tarihinde inşa edilen ilk mescidin hikâyesi",
+  "Kıbleteyn Mescidi: Müslümanların kıblesi neden ve nasıl değişti?",
+  "Hicret yolculuğu: Mekke'den Medine'ye yapılan kutlu yolculuk",
+  "Mescid-i Nebevî nasıl inşa edildi?",
+  "Cennetü'l-Bakî: Burada kimler medfundur, önemi nedir?",
+  "Veda Hutbesi: Peygamberimizin insanlığa son büyük mesajı",
+  "Mina ve şeytan taşlamanın hikâyesi ve anlamı",
+  "Bedir Savaşı nasıl kazanıldı?",
+  "Hendek Savaşı ve Selmân-ı Fârisî'nin hendek fikri",
+  "Hz. Hamza kimdir?",
+  "Hz. Bilâl-i Habeşî ve ilk ezanın hikâyesi",
+  "İlk Müslümanlar kimlerdi?",
+  "Peygamberimizin çocukları ve ailesi",
+  "Hz. Hatice'nin hayatı ve fedakârlıkları",
+  "Hz. Ebubekir'in Peygamberimize bağlılığı",
+  "Hz. Ömer'in Müslüman oluşu",
+  "Kâbe neden yıkılıp yeniden yapıldı?",
+  "Makam-ı İbrahim nedir?",
+  "Safa ve Merve'nin hikâyesi",
+  "Zemzem suyu nasıl ortaya çıktı?",
+  "Hz. Hacer'in Safa ile Merve arasındaki koşusu",
+  "Müzdelife nedir, hacılar neden orada kalır?",
+  "Şeytan taşlama neden yapılır?",
+  "Peygamberimizin Medine'ye ilk gelişi",
+  "Ashâb-ı Suffe kimlerdir?",
+  "Rıdvan Biatı nedir?",
+  "Peygamberimizin son günleri ve vefatı",
+];
 
 // Kısa, tanınmış ve anlamı kendi içinde tamamlanan ayet grupları (sure, başlangıç, bitiş)
 const AYAT: [number, number, number][] = [
@@ -45,14 +79,15 @@ function istanbulDayStartIso() {
   return new Date(Date.UTC(n.getUTCFullYear(), n.getUTCMonth(), n.getUTCDate()) - 3 * 3600e3).toISOString();
 }
 
-async function getUsed(): Promise<{ ayat: string[]; hadis: number[] }> {
+type Used = { ayat: string[]; hadis: number[]; siyer: number };
+async function getUsed(): Promise<Used> {
   const { data } = await db().from("app_settings").select("value").eq("key", "religious_used").maybeSingle();
-  const v = (data?.value ?? {}) as { ayat?: string[]; hadis?: number[] };
-  return { ayat: v.ayat ?? [], hadis: v.hadis ?? [] };
+  const v = (data?.value ?? {}) as Partial<Used>;
+  return { ayat: v.ayat ?? [], hadis: v.hadis ?? [], siyer: v.siyer ?? 0 };
 }
-async function saveUsed(u: { ayat: string[]; hadis: number[] }) {
+async function saveUsed(u: Used) {
   await must(db().from("app_settings").upsert({
-    key: "religious_used", value: { ayat: u.ayat.slice(-45), hadis: u.hadis.slice(-400) },
+    key: "religious_used", value: { ayat: u.ayat.slice(-45), hadis: u.hadis.slice(-400), siyer: u.siyer },
   }), "kullanılan dini içerik");
 }
 
@@ -121,6 +156,47 @@ async function buildHadis(used: number[]) {
   throw new Error("Uygun uzunlukta sahih/hasen hadis bulunamadı (HadeethEnc)");
 }
 
+/* ── siyer (Peygamberimizin hayatı, kutsal mekânlar) ── */
+const SiyerOut = z.object({
+  title: z.string().min(5),
+  hook: z.string().default(""),
+  text: z.string().min(200).max(1400),
+  question: z.string().default(""),
+  place: z.string().default(""),
+  hashtags: z.array(z.string()).default([]),
+  bg_queries: z.array(z.string()).default([]),
+  sources: z.array(z.object({ url: z.string(), title: z.string().default("") })).default([]),
+});
+
+async function buildSiyer(channel: Channel, n: number) {
+  const konu = SIYER[n % SIYER.length];
+  const { data, searched } = await runAgent({
+    agent: "siyer", channel, input: { konu, bolum: n + 1 }, schema: SiyerOut, maxTokens: 3000, webSearch: true, searchRecency: null,
+  });
+  // Uydurma kalkanı: kaynaklardan en az biri bu araştırmada gerçekten açılmış olmalı
+  const norm = (u: string) => u.toLowerCase().replace(/^https?:\/\/(www\.)?/, "").replace(/[?#].*$/, "").replace(/\/+$/, "");
+  const seen = new Set(searched.map((x) => norm(x.url)));
+  if (searched.length && !data.sources.some((x) => seen.has(norm(x.url)))) {
+    throw new Error("Siyer metninin kaynakları arama sonuçlarında yok (uydurma şüphesi); yeniden denenecek");
+  }
+  const text = [data.text.trim(), data.question && !data.text.includes(data.question) ? data.question.trim() : ""].filter(Boolean).join(" ");
+  const tags = data.hashtags.map((h) => (h.startsWith("#") ? h : `#${h}`).replace(/\s+/g, "")).slice(0, 12);
+  const no = String(n + 1).padStart(2, "0");
+  return {
+    key: n,
+    title: `${data.title.replace(/\s+/g, " ").trim().slice(0, 70)} | Bir Mekân, Bin Hikâye`,
+    text,
+    spec: {
+      style: "religious", type: "siyer", series: `Bir Mekân, Bin Hikâye · Bölüm ${no}`, ref: data.place || konu.split(":")[0],
+      credit: "", bg_queries: data.bg_queries.slice(0, 3),
+    },
+    description: `${text}\n\nBir Mekân, Bin Hikâye | Kutsal Toprakların İzinde — Bölüm ${no}\n\n` +
+      `Kaynaklar:\n${data.sources.slice(0, 4).map((x) => `• ${x.title || x.url} ${x.url}`).join("\n")}\n\n${[...tags, "#shorts"].join(" ")}`,
+    tags: ["siyer", "peygamberimizin hayatı", "islam tarihi", "mekke", "medine", "kutsal topraklar", "shorts",
+      ...tags.map((t) => t.replace(/^#/, ""))].slice(0, 15),
+  };
+}
+
 /* ── cuma mesajı ── */
 const CumaOut = z.object({ title: z.string().min(3), text: z.string().min(40).max(600) });
 
@@ -136,12 +212,13 @@ async function buildCuma(channel: Channel) {
   };
 }
 
+/** Gün içi sıra: önce siyer serisi, sonra âyet, sonra hadis (Cuma: ilk paylaşım cuma mesajı). */
 function kindFor(countToday: number): Kind {
   const n = istanbulNow();
   const dow = n.getUTCDay(); // 4 = Perşembe, 5 = Cuma
   const friday = dow === 5 || (dow === 4 && n.getUTCHours() >= 17);
-  if (friday && countToday === 0) return "cuma";
-  return countToday % 2 === 0 ? "ayet" : "hadis";
+  const order: Kind[] = friday ? ["cuma", "siyer", "ayet", "hadis"] : ["siyer", "ayet", "hadis"];
+  return order[countToday % order.length];
 }
 
 /** Günlük içerik üretimi + medya akışı. İş yaptıysa açıklama döner, yapacak iş yoksa null. */
@@ -188,10 +265,11 @@ export async function religiousStep(channel: Channel): Promise<{ action: string;
 
   const kind = kindFor(count ?? 0);
   const used = await getUsed();
-  const item = kind === "ayet" ? await buildAyet(used.ayat) : kind === "hadis" ? await buildHadis(used.hadis) : await buildCuma(channel);
+  const item = kind === "ayet" ? await buildAyet(used.ayat) : kind === "hadis" ? await buildHadis(used.hadis)
+    : kind === "siyer" ? await buildSiyer(channel, used.siyer) : await buildCuma(channel);
 
   const { data: topic } = await must(db().from("topics").insert({
-    channel_id: channel.id, title: item.title.replace(/ \|.*$/, ""), angle: kind === "ayet" ? "Âyet ve meali" : kind === "hadis" ? "Hadis-i şerif" : "Cuma mesajı",
+    channel_id: channel.id, title: item.title.replace(/ \|.*$/, ""), angle: kind === "ayet" ? "Âyet ve meali" : kind === "hadis" ? "Hadis-i şerif" : kind === "siyer" ? "Siyer · Bir Mekân, Bin Hikâye" : "Cuma mesajı",
     summary: item.text.slice(0, 300), status: "scripted", approved_at: new Date().toISOString(), sources: [],
   }).select("id").single(), "dini konu");
   const { data: script } = await must(db().from("scripts").insert({
@@ -204,6 +282,7 @@ export async function religiousStep(channel: Channel): Promise<{ action: string;
   }), "dini short");
   if (kind === "ayet") used.ayat.push(item.key as string);
   if (kind === "hadis") used.hadis.push(item.key as number);
+  if (kind === "siyer") used.siyer += 1;
   await saveUsed(used);
-  return { action: `Dini içerik hazırlandı (${kind === "ayet" ? "âyet" : kind === "hadis" ? "hadis" : "cuma mesajı"})`, detail: item.title, topic_id: topic!.id };
+  return { action: `Dini içerik hazırlandı (${({ ayet: "âyet", hadis: "hadis", siyer: "siyer", cuma: "cuma mesajı" } as const)[kind]})`, detail: item.title, topic_id: topic!.id };
 }

@@ -58,8 +58,33 @@ def _join(spoken: str, suffix: str | None) -> str:
     return spoken + (suffix or "")
 
 
+# Dini kısaltmalar: her yazılışıyla (büyük/küçük, noktalı/noktasız, parantezli/parantezsiz) açık okunur.
+# Sıra önemli: uzun kalıp önce. "sav" tek başına bir Türkçe kelime de olduğundan yalnızca parantez içinde ya da
+# bir isimden (Efendimiz, Peygamber, Muhammed, Resûlullah) hemen sonra açılır.
+_SAV = "sallallâhu aleyhi ve sellem"
+RELIGIOUS_ABBR = [
+    (r"\s*ﷺ", " " + _SAV),
+    (r"\(\s*s\.?\s*a\.?\s*[vs]\.?\s*\)", _SAV),                       # (s.a.v.) (sav) (S.A.V) (s.a.s.)
+    (r"(?<![\w])s\.\s*a\.\s*[vs]\.?(?![\w])", _SAV),                    # s.a.v.  s.a.v
+    (r"\b(efendimiz|peygamberimiz|peygamber|muhammed|resûlullah|resulullah|nebî|nebi)\s+sav\b\.?", r"\1 " + _SAV),
+    (r"\(\s*r\.?\s*a\.?\s*\)", "radıyallâhu anh"), (r"(?<![\w])r\.\s*a\.(?![\w])", "radıyallâhu anh"),
+    (r"\(\s*r\.?\s*anh[âa]\.?\s*\)", "radıyallâhu anhâ"), (r"\(\s*r\.?\s*anhüm\.?\s*\)", "radıyallâhu anhüm"),
+    (r"\(\s*a\.?\s*s\.?\s*\)", "aleyhisselâm"), (r"(?<![\w])a\.\s*s\.(?![\w])", "aleyhisselâm"),
+    (r"\(\s*c\.?\s*c\.?\s*\)", "celle celâlühü"), (r"(?<![\w])c\.\s*c\.(?![\w])", "celle celâlühü"),
+    (r"(?<![\w])Hz\.\s*", "Hazreti "),
+    (r"(?<![\w])[Kk]\.\s*[Kk]erim\b", "Kur'ân-ı Kerîm"),
+]
+
+
+def expand_religious(text: str) -> str:
+    for pat, rep in RELIGIOUS_ABBR:
+        text = re.sub(pat, rep, text, flags=re.IGNORECASE)
+    return re.sub(r"\s{2,}", " ", text)
+
+
 def apply_lexicon(text: str, lex: dict | None = None) -> str:
     """Uzun ifadeden kısaya; büyük/küçük harf duyarlı, kelime sınırında. Kesme işaretli ek okunuşa yapışır."""
+    text = expand_religious(text)
     merged = {**BASE_LEXICON, **(lex or {})}
     for src in sorted(merged, key=len, reverse=True):
         dst = str(merged[src]).strip()

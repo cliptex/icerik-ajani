@@ -25,6 +25,9 @@ export const POST = handle(async (req) => {
   const value = { ref_paths: paths, created_at: new Date().toISOString() };
   const { error } = await db().from("app_settings").upsert({ key: "voice_profile", value, updated_at: new Date().toISOString() });
   if (error) throw new Error(error.message);
+  // Yeni ses geldi: ses değişimi için bekletilen seslendirmeler artık bu sesle yapılabilir
+  const hold = await db().from("app_settings").upsert({ key: "voice_hold", value: false });
+  if (hold.error) throw new Error(hold.error.message);
   const { job, kicked } = await enqueueVoice(null);
   return NextResponse.json({ ok: true, profile: value, test_job: job, kicked });
 });
