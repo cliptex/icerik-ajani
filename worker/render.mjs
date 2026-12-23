@@ -801,7 +801,8 @@ async function renderReligious(short, dir) {
     speech = await duration(src);
     audio = path.join(dir, "relig-audio.m4a");
     await ffmpeg(["-i", src, "-af", `adelay=${Math.round(LEAD * 1000)}:all=1,apad=pad_dur=${TAIL},loudnorm=I=-16:TP=-1.5`, "-c:a", "aac", "-b:a", "160k", audio]);
-    const chunks = sentenceChunks(short.text, 140);
+    // Ekran yazı tipinde ﷺ işareti yok: okunaklı kısaltmayla göster
+    const chunks = sentenceChunks(String(short.text).replace(/\s*ﷺ/g, " (s.a.v.)"), 140);
     const totalChars = chunks.reduce((n, c) => n + c.length, 0) || 1;
     let t = LEAD;
     for (const c of chunks) { const d = (speech * c.length) / totalChars; events.push([t, t + d, "Tx", c]); t += d; }

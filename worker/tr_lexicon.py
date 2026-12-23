@@ -12,6 +12,10 @@ import re
 
 # Genel sözlük: Türkçe okunuşla yazılmış. Senaryoya özel harita (LLM) ve panel ayarı bunun üstüne yazar.
 BASE_LEXICON = {
+    # dini kısaltmalar ve semboller (hadis metinlerinde)
+    "ﷺ": "sallallâhu aleyhi ve sellem", "(s.a.v.)": "sallallâhu aleyhi ve sellem", "(s.a.v)": "sallallâhu aleyhi ve sellem",
+    "s.a.v.": "sallallâhu aleyhi ve sellem", "(r.a.)": "radıyallâhu anh", "r.a.": "radıyallâhu anh", "(a.s.)": "aleyhisselam",
+    "c.c.": "celle celâlühü", "(c.c.)": "celle celâlühü",
     # platformlar / markalar
     "IMDb": "ay em di bi", "IMDB": "ay em di bi",
     "Netflix": "netfliks", "YouTube": "yutub", "Youtube": "yutub",
